@@ -320,6 +320,7 @@ function runtime(E){
       case 'IsCommander': return !!o.isCmd || (ownerOf(o)?.cmdNames || []).includes(o.name);
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
+      case 'cmcChosenEvenOdd': case 'cmcEvenOddChosen': { const v = E.def(o.name).mv || 0; return ctx.chosen?.parity === 'Even' ? v % 2 === 0 : v % 2 === 1; }
       case 'kicked': case 'Kicked': return (o.kicked || 0) > 0;
       case 'bargained': return !!o.bargained;
       case 'PromisedGift': return o.giftTo != null;
@@ -1112,6 +1113,20 @@ function runtime(E){
       let pick;
       if (ctx.src?.entwined){ pick = modes; }
       else if (ctx.src?.escalated){ pick = E.ai(ctx.p) ? modes.slice(0, 1 + ctx.src.escalated) : await E.chooseModes(ctx.p, E.def(ctx.src.name).name, modes.map(m => clean(m.sa.p.SpellDescription || m.sa.api)), Math.min(modes.length, 1 + ctx.src.escalated)).then(ix => ix.map(i => modes[i])); }
+      else if (E.def(ctx.src.name.split('§')[0]).rules?.spree){
+        pick = [];
+        const costOf = m => String(m.sa.p.ModeCost || '0');
+        for (;;){
+          const ok = modes.filter(m => !pick.includes(m) && E.canPayMana(ctx.p, costOf(m))); if (!ok.length) break;
+          let m0;
+          if (E.ai(ctx.p)) m0 = pick.length && ok.length ? ok[0] : ok[0];
+          else { const i = await E.askOption(ctx.p, `${E.def(ctx.src.name).name}: add a mode${pick.length ? ' (or Done)' : ''}`, [...ok.map(m => `+${costOf(m)} — ${clean(m.sa.p.SpellDescription || '')}`), ...(pick.length ? ['Done'] : [])]); m0 = ok[i]; }
+          if (!m0) break;
+          await E.payMana(ctx.p, costOf(m0)); pick.push(m0);
+          if (E.ai(ctx.p) && pick.length >= 2) break;
+        }
+        if (!pick.length) pick = [modes[0]];
+      }
       else if (modes.some(m => m.sa.p.ModeCost != null)){
         const costOf = m => String(m.sa.p.ModeCost || '0');
         const ok = modes.filter(m => E.canPayMana(ctx.p, costOf(m)));
@@ -1359,6 +1374,13 @@ function runtime(E){
       const names = String(p.Choices || '').split(',').map(x => x.trim()); const who = defined(p.Defined || 'Player', ctx).filter(isPlayer);
       for (const q of who){ const i = q === ctx.p || (E.ai(ctx.p) ? !E.opps(ctx.p).includes(q) : (await E.askOption(ctx.p, `${q.name}: friend or foe?`, ['Friend', 'Foe'])) === 0) ? 0 : 1; const sa = sv(ctx.C, names[i]); if (sa) await run(sa, Object.assign({}, ctx, { tgts: [q], p: ctx.p })); }
     },
+    async Empower(p, ctx){
+      let j = ctx.p.bf.find(o => (E.def(o.name).sub || []).includes(p.Type || 'Jace') && E.def(o.name).pw);
+      if (!j){ const [t] = await makeTokens('u_empower_jace', 1, ctx.p, ctx); j = t; }
+      if (j) E.addCounter(j, 'LOYALTY', amount(p.Num ?? 1, ctx));
+    },
+    async ExchangeLifeVariant(p, ctx){ const q = (ctx.tgts || []).find(isPlayer); const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (!q || !s2) return; const t = E.stats(s2).t, life = q.life; q.life = t; (s2.perm ||= []).push({ setT: life, setP: null, p: 0, tg: 0, kw: [] }); E.log(`${q.name}'s life becomes ${t}`, ctx.p.i); },
+    async ChooseEvenOdd(p, ctx){ const v = E.ai(ctx.p) ? 'Odd' : ['Odd', 'Even'][await E.askOption(ctx.p, 'Choose odd or even', ['Odd', 'Even'])]; ctx.chosen = Object.assign({}, ctx.chosen, { parity: v }); E.log(`${ctx.p.name} chooses ${v.toLowerCase()}`, ctx.p.i); },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
       for (const q of who){ q.rad = (q.rad || 0) + amount(p.Num ?? 1, ctx); E.log(`☢️ ${q.name} gets ${amount(p.Num ?? 1, ctx)} rad counters`, q.i); }
@@ -1378,7 +1400,7 @@ function runtime(E){
       E.log('⚖️ Balance', ctx.p.i);
     },
     async Nothing(){}, async BlankLine(){},
-    async Assimilate(){}, async Empower(){}, async PermanentCreature(){}, async PermanentNoncreature(){}, async ExchangeZone(){}, async ChooseEvenOdd(){},
+    async Assimilate(){}, async PermanentCreature(){}, async PermanentNoncreature(){}, async ExchangeZone(){},
     async DamageResolve(){}, async ManaReflected(p, ctx){ ctx.p.floating = (ctx.p.floating || 0) + 1; },
     async ReplaceEffect(){}, async ReplaceCounter(){}, async ReplaceToken(){}, async ReplaceDamage(){}, async ReplaceMana(){},
     async Regeneration(p, ctx){ return API.Regenerate(p, ctx); },
@@ -1459,7 +1481,7 @@ function runtime(E){
     async RemoveCounterAll(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of E.allPerms().filter(o => valid(p.ValidCards || 'Card', o, ctx))) E.addCounter(o, type, -999); },
     async AddOrRemoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, ctrlOf(o) === ctx.p ? 1 : -1); },
     async PutSticker(){}, async OpenAttraction(){}, async ChangeText(){}, async Meld(){}, async ControlPlayer(){}, async ChangeCombatants(){},
-    async ChaosEnsues(){}, async UnlockDoor(){}, async BidLife(){}, async ExchangeLifeVariant(){},
+    async ChaosEnsues(){}, async UnlockDoor(){}, async BidLife(){},
     async Spellbook(){},  async RunChaos(){}, async SetInMotion(){}, async Abandon(){},
     async Subgame(){}, async Planeswalk(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
     async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + RNG.id(), name: n }); },
@@ -1735,6 +1757,8 @@ function runtime(E){
       case 'TurnFaceUp': return ev.type === 'faceup' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'Mutates': return ev.type === 'mutate' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'DayTimeChanges': return ev.type === 'daynight';
+      case 'PayCumulativeUpkeep': return ev.type === 'cumPaid' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'ExcessDamage': return ev.type === 'excess' && (!T.ValidTarget || valid(T.ValidTarget, ev.card, ctx));
       case 'Clashed': return ev.type === 'clash' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.Won == null || String(ev.won) === String(T.Won).toLowerCase());
       case 'FlippedCoin': return ev.type === 'flipcoin' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.ValidResult == null || (T.ValidResult === 'Win') === !!ev.won);
       case 'ManaExpend': return ev.type === 'expend' && ev.amount === +T.Amount && (!T.Player || vmatch(T.Player, ev.player, ctx));
