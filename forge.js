@@ -114,9 +114,12 @@ function parseFace(lines){
   return C;
 }
 function parse(text){
-  const faces = String(text).split(/\nALTERNATE\n/).map(f => parseFace(f.split('\n')));
+  const parts = String(text).split(/\n(ALTERNATE|SPECIALIZE:[A-Z]+)\n/);
+  const faces = [parseFace(parts[0].split('\n'))];
+  for (let i = 1; i < parts.length; i += 2){ const f = parseFace(parts[i + 1].split('\n')); if (parts[i].startsWith('SPECIALIZE:')) f.spec = parts[i].slice(11); faces.push(f); }
   const C = faces[0];
   C.faces = faces;
+  C.alt = (String(text).match(/^AlternateMode:(\w+)/m) || [])[1] || null;
   return C;
 }
 const sv = (C, name) => { const s = C.svars[name]; return s ? parseSA(s) : null; };
@@ -141,8 +144,7 @@ const API_OK = new Set(['Draw','Discard','Mill','GainLife','LoseLife','DealDamag
   'Airbend','Waterbend','Firebend','Abandon','SetInMotion','Perpetual','Seek','Spellbook','Conjure','Intensify','Heist','Draft','MakeCard','RunChaos','Camouflage',
   'ExchangePower','SwitchPT','ClassLevelUp','Crew','Saddle','Suspect','Collect','Forage','Offspring','Harness','PlayLandVariant','Exert','Trigger','Subgame','Planeswalk','Ante',
   'ActivateAbility','EndCombatPhase','ReorderZone','GameDrawn','ChangeX','SwitchBlock','Block']);
-const API_NOOPISH = new Set(['Reveal','LookAt','RevealHand','ChangeTargets','MustBlock','FlipACoin','Venture','RingTemptsYou',
-  'TakeInitiative','Phases','Planeswalk']);
+const API_NOOPISH = new Set(['FlipACoin','Planeswalk']);
 const TRIG_OK = new Set(['ChangesZone','ChangesZoneAll','Phase','Attacks','AttackersDeclared','AttackersDeclaredOneTarget','Blocks','AttackerBlocked','DamageDone',
   'DamageDoneOnce','DamageAll','DamagePreventedOnce','SpellCast','SpellCastOrCopy','SpellAbilityCast','Drawn','LifeGained','LifeLost','LifeLostAll','Sacrificed','TokenCreated',
   'CounterAddedOnce','CounterAdded','Taps','NewMonarch','AttackerUnblocked','AttackerBlockedOnce','BecomesTarget','Explored','Investigated',
@@ -319,6 +321,8 @@ function runtime(E){
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
       case 'IsRingbearer': return E.isBearer(o);
+      case 'Room': return (E.def(o.name).sub || []).includes('Room');
+      case 'IsUnlocked': return !!o.doors;
       case 'faceDown': case 'FaceDown': return !!o.hidden;
       case 'faceUp': case 'FaceUp': return !o.hidden;
       case 'IsNotMonstrous': return !o.monstrous;
@@ -496,6 +500,7 @@ function runtime(E){
       case 'YourCountersEnergy': return (me.pc || {}).ENERGY || 0;
       case 'DungeonsCompleted': case 'YouCompletedDungeons': return me.dungeonsDone || 0;
       case 'Initiative': return E.G().initiative === me.i ? 1 : 0;
+      case 'CardIntensity': return (E.G().intensity || {})[ctx.src?.uid] || 0;
       case 'YourCountersExperience': return (me.pc || {}).EXPERIENCE || 0;
       case 'YourCountersRad': return me.rad || 0;
       case 'LeftGraveyardThisTurn': return G.leftGyTurn || 0;
@@ -729,7 +734,8 @@ function runtime(E){
         for (const q of payers){ if (await E.payUnless(q, p.UnlessCost, ctx)){ go = false; break; } }
       }
       if (go){
-        const tg = await chooseTargets(sa, ctx);
+        const redir = ctx.src && ctx.src.redirectBy != null && E.G().players[ctx.src.redirectBy];
+        const tg = await chooseTargets(sa, redir && redir !== ctx.p ? Object.assign({}, ctx, { p: redir }) : ctx);
         if (p.ValidTgts && !tg.length && (p.TargetMin == null || amount(p.TargetMin, ctx) > 0) && sa.api !== 'Counter') go = false;
         else ctx.tgts = tg;
       }
@@ -1240,13 +1246,72 @@ function runtime(E){
     },
     async ChangeTargets(p, ctx){
       // a spell on the stack that targets you or your things is redirected to another legal target
-      const G = E.G(), sp = (G.stack || []).slice().reverse().find(c => c !== ctx.src && c.tgts?.length);
-      if (!sp || !sp.tgts?.length) return;
-      const old = sp.tgts[0], foes = G.players.filter(q => q !== ctx.p && !q.lost);
-      let nu = null;
-      if (isPlayer(old)) nu = E.ai(ctx.p) ? foes[0] : (await E.askTarget(ctx.p, [], foes, 'Change the target to', true))?.player;
-      else { const pool = E.allPerms().filter(o => o !== old && E.def(o.name).creature === E.def(old.name).creature && ctrlOf(o) !== ctx.p); nu = E.ai(ctx.p) ? pool.sort((a, b) => E.threat(b) - E.threat(a))[0] : (await E.askTarget(ctx.p, pool, [], 'Change the target to', true))?.perm; }
-      if (nu){ sp.tgts[0] = nu; E.log(`${E.def(ctx.src.name).name} changes the target of ${E.def(sp.name).name}`, ctx.p.i); }
+      // targets are picked as a spell resolves here, so the redirecting player picks them for it
+      const G = E.G(), sp = (G.stack || []).slice().reverse().find(c => c !== ctx.src);
+      if (!sp) return;
+      sp.redirectBy = ctx.p.i;
+      E.log(`${E.def(ctx.src.name).name}: ${ctx.p.name} will choose the new target${/s$/.test(E.def(sp.name).name) ? '' : 's'} for ${E.def(sp.name).name}`, ctx.p.i);
+    },
+    async RevealHand(p, ctx){
+      for (const q of (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer)){
+        E.log(`${q.name} reveals their hand (${q.hand.length})`, q.i);
+        if (!E.ai(ctx.p) && q !== ctx.p && q.hand.length) await E.askOption(ctx.p, `${q.name}'s hand`, ['OK'], q.hand.slice());
+        if (p.RememberRevealed === 'True') ctx.remembered.push(...q.hand);
+      }
+    },
+    async Reveal(p, ctx){
+      const q = defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p;
+      let cards = p.RevealDefined ? defined(p.RevealDefined, ctx).filter(o => !isPlayer(o)) : p.Random === 'True' ? [RNG.pick(q.hand)].filter(Boolean) : p.AnyNumber ? q.hand.slice() : q.hand.slice(0, amount(p.NumCards ?? 1, ctx));
+      if (!p.RevealDefined && !p.Random && !E.ai(q) && q.hand.length && !p.AnyNumber){ const c = await E.askCard(q, q.hand, `${E.def(ctx.src.name).name}: reveal a card`, false); cards = c ? [c] : []; }
+      if (cards.length) E.log(`${q.name} reveals ${cards.map(c => E.def(c.name).name).join(', ')}`, q.i);
+      if (cards.length && !E.ai(ctx.p) && q !== ctx.p) await E.askOption(ctx.p, `${q.name} reveals`, ['OK'], cards);
+      if (p.RememberRevealed === 'True') ctx.remembered.push(...cards);
+    },
+    async LookAt(p, ctx){
+      const cards = defined(p.Defined || 'Remembered', ctx).filter(o => !isPlayer(o));
+      if (cards.length && !E.ai(ctx.p)) await E.askOption(ctx.p, `${E.def(ctx.src.name).name}: you look at`, ['OK'], cards);
+    },
+    async Perpetual(p, ctx){
+      const list = p.ValidCards ? [...ctx.p.hand, ...ctx.p.lib, ...ctx.p.gy, ...ctx.p.bf].filter(o => valid(p.ValidCards, o, ctx)) : targetsOr(p, ctx, 'Self');
+      const a = amount(String(p.NumAtt || '0').replace('+', ''), ctx), d = amount(String(p.NumDef || '0').replace('+', ''), ctx);
+      const kw = (p.KW || '').split(' & ').map(k => k.trim().toLowerCase()).filter(Boolean);
+      const G = E.G(); G.perp ||= {};
+      for (const o of list.filter(o => !isPlayer(o))){ const e = G.perp[o.uid] ||= { p: 0, t: 0, kw: [] }; e.p += a; e.t += d; e.kw.push(...kw); }
+      if (list.length) E.log(`${E.def(ctx.src.name).name}: ${list.length} card${list.length > 1 ? 's' : ''} perpetually change`, ctx.p.i);
+    },
+    async Intensify(p, ctx){
+      const list = p.AllDefined ? [...ctx.p.hand, ...ctx.p.lib, ...ctx.p.gy, ...ctx.p.bf].filter(o => valid(p.AllDefined, o, ctx)) : targetsOr(p, ctx, 'Self');
+      const G = E.G(); G.intensity ||= {};
+      for (const o of list) G.intensity[o.uid] = (G.intensity[o.uid] || 0) + amount(p.Amount ?? 1, ctx);
+    },
+    async Draft(p, ctx){
+      const book = String(p.Spellbook || '').split(',').map(x => x.trim()).filter(Boolean); if (!book.length) return;
+      const three = RNG.shuffle(book.slice()).slice(0, 3);
+      for (const n of three) await E.ensureCard?.(n);
+      const pick = E.ai(ctx.p) ? three.slice().sort((x, y) => (E.def(y).mv || 0) - (E.def(x).mv || 0))[0] : three[await E.askOption(ctx.p, `${E.def(ctx.src.name).name}: draft a card`, three.map(n => E.def(n).name || n), three.map(n => ({ name: n })))] || three[0];
+      ctx.p.hand.push({ uid: 'dr' + RNG.id(), name: pick });
+      E.log(`${ctx.p.name} drafts ${E.def(pick).name || pick}`, ctx.p.i);
+    },
+    async Heist(p, ctx){
+      const q = (ctx.tgts || []).find(isPlayer) || E.opps(ctx.p)[0]; if (!q) return;
+      const pool = RNG.shuffle(q.lib.filter(c => !E.def(c.name).land)).slice(0, 3); if (!pool.length) return;
+      const c = E.ai(ctx.p) ? pool.slice().sort((x, y) => (E.def(y.name).mv || 0) - (E.def(x.name).mv || 0))[0] : (await E.askCard(ctx.p, pool, `Heist from ${q.name}: choose a card`, false)) || pool[0];
+      q.lib.splice(q.lib.indexOf(c), 1); c.heistBy = ctx.p.i; ctx.p.hand.push(c);
+      E.log(`${ctx.p.name} heists a card from ${q.name}`, ctx.p.i);
+    },
+    async DrainMana(p, ctx){ for (const q of (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx).map(o => isPlayer(o) ? o : ctrlOf(o))).filter(isPlayer)) q.floating = 0; },
+    async ControlSpell(p, ctx){ const G = E.G(), sp = (G.stack || []).slice().reverse().find(c => c !== ctx.src); if (sp){ sp.caster = ctx.p.i; sp.redirectBy = ctx.p.i; E.log(`${ctx.p.name} gains control of ${E.def(sp.name).name}`, ctx.p.i); } },
+    async Blight(p, ctx){ const pool = ctx.p.bf.filter(o => E.def(o.name).creature); if (!pool.length) return; const o = E.ai(ctx.p) ? pool.sort((a, b) => E.threat(a) - E.threat(b))[0] : ((await E.askTarget(ctx.p, pool, [], `Blight ${amount(p.Num ?? 1, ctx)}: put -1/-1 counters on a creature you control`, false))?.perm || pool[0]); E.addCounter(o, 'M1M1', amount(p.Num ?? 1, ctx)); },
+    async ChooseDirection(p, ctx){ const d = E.ai(ctx.p) ? 'Left' : (['Left', 'Right'][await E.askOption(ctx.p, 'Choose a direction', ['Left', 'Right'])]); ctx.chosen = Object.assign({}, ctx.chosen, { direction: d }); E.log(`${ctx.p.name} chooses ${d}`, ctx.p.i); },
+    async TimeTravel(p, ctx){
+      for (let k = 0; k < amount(p.Amount ?? 1, ctx); k++) for (const o of ctx.p.bf.filter(o => (o.cn || {}).TIME > 0).concat(ctx.p.ex.filter(c => c.suspend > 0))){
+        const add = E.ai(ctx.p) ? false : (await E.askOption(ctx.p, `Time travel: ${E.def(o.name).name}`, ['Remove a time counter', 'Add a time counter'], [o])) === 1;
+        if (isPerm(o)) E.addCounter(o, 'TIME', add ? 1 : -1); else o.suspend += add ? 1 : -1;
+      }
+    },
+    async AssignGroup(p, ctx){
+      const names = String(p.Choices || '').split(',').map(x => x.trim()); const who = defined(p.Defined || 'Player', ctx).filter(isPlayer);
+      for (const q of who){ const i = q === ctx.p || (E.ai(ctx.p) ? !E.opps(ctx.p).includes(q) : (await E.askOption(ctx.p, `${q.name}: friend or foe?`, ['Friend', 'Foe'])) === 0) ? 0 : 1; const sa = sv(ctx.C, names[i]); if (sa) await run(sa, Object.assign({}, ctx, { tgts: [q], p: ctx.p })); }
     },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
@@ -1266,8 +1331,8 @@ function runtime(E){
       }
       E.log('⚖️ Balance', ctx.p.i);
     },
-    async Nothing(){}, async BlankLine(){}, async ChooseDirection(){}, async TimeTravel(){},
-    async Assimilate(){}, async Empower(){}, async PermanentCreature(){}, async PermanentNoncreature(){}, async ControlSpell(){}, async ExchangeZone(){}, async ChooseEvenOdd(){},
+    async Nothing(){}, async BlankLine(){},
+    async Assimilate(){}, async Empower(){}, async PermanentCreature(){}, async PermanentNoncreature(){}, async ExchangeZone(){}, async ChooseEvenOdd(){},
     async DamageResolve(){}, async ManaReflected(p, ctx){ ctx.p.floating = (ctx.p.floating || 0) + 1; },
     async ReplaceEffect(){}, async ReplaceCounter(){}, async ReplaceToken(){}, async ReplaceDamage(){}, async ReplaceMana(){},
     async Regeneration(p, ctx){ return API.Regenerate(p, ctx); },
@@ -1347,9 +1412,9 @@ function runtime(E){
     async RemoveFromCombat(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ delete o.attacking; delete o.blocking; o.removedFromCombat = true; } },
     async RemoveCounterAll(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of E.allPerms().filter(o => valid(p.ValidCards || 'Card', o, ctx))) E.addCounter(o, type, -999); },
     async AddOrRemoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, ctrlOf(o) === ctx.p ? 1 : -1); },
-    async PutSticker(){}, async OpenAttraction(){}, async ChangeText(){}, async Meld(){}, async ControlPlayer(){}, async ChangeCombatants(){}, async AssignGroup(){},
-    async ChaosEnsues(){}, async UnlockDoor(){}, async BidLife(){}, async DrainMana(){}, async ExchangeLifeVariant(){}, async Blight(){},
-    async Perpetual(){}, async Spellbook(){}, async Draft(){}, async Intensify(){}, async Heist(){}, async RunChaos(){}, async SetInMotion(){}, async Abandon(){},
+    async PutSticker(){}, async OpenAttraction(){}, async ChangeText(){}, async Meld(){}, async ControlPlayer(){}, async ChangeCombatants(){},
+    async ChaosEnsues(){}, async UnlockDoor(){}, async BidLife(){}, async ExchangeLifeVariant(){},
+    async Spellbook(){},  async RunChaos(){}, async SetInMotion(){}, async Abandon(){},
     async Subgame(){}, async Planeswalk(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
     async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + RNG.id(), name: n }); },
     async Camouflage(){}, async Collect(){}, async Forage(p, ctx){ const q = ctx.p; if (q.gy.length >= 3) q.ex.push(...q.gy.splice(0, 3)); },
@@ -1624,6 +1689,12 @@ function runtime(E){
       case 'TurnFaceUp': return ev.type === 'faceup' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'Mutates': return ev.type === 'mutate' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'DayTimeChanges': return ev.type === 'daynight';
+      case 'Clashed': return ev.type === 'clash' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.Won == null || String(ev.won) === String(T.Won).toLowerCase());
+      case 'FlippedCoin': return ev.type === 'flipcoin' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.ValidResult == null || (T.ValidResult === 'Win') === !!ev.won);
+      case 'ManaExpend': return ev.type === 'expend' && ev.amount === +T.Amount && (!T.Player || vmatch(T.Player, ev.player, ctx));
+      case 'UnlockDoor': return ev.type === 'unlock' && !T.ThisDoor && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'FullyUnlock': return ev.type === 'fullyUnlock' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'Specializes': return ev.type === 'specialize' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'DungeonCompleted': return ev.type === 'dungeonDone' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
       case 'RoomEntered': return ev.type === 'room' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
       case 'RingTemptsYou': return ev.type === 'ring' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));

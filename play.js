@@ -25,6 +25,7 @@ const KWMAP = { 'first strike':'first strike', 'double strike':'double strike' }
 function def(name){
   if (DEF[name]) return DEF[name];
   if (String(name).startsWith('ftok:')) return forgeTokenDef(name);
+  if (String(name).includes('§d')) return roomDef(name);
   if (String(name).includes('§')) return backFaceDef(name);
   const c = DS.info(name);
   const C = F && F.get(name);
@@ -56,7 +57,9 @@ function backFaceDef(key){
   if (!C) return (DEF[key] = front);
   C.svars = Object.assign({}, C0.svars, C.svars);
   const d = Object.assign({}, front, {
-    name: C.name || front.name, type: [...C.sup, ...C.types].join(' ') + (C.sub.length ? ' — ' + C.sub.join(' ') : ''), cost: front.cost,
+    name: C.name || front.name, type: [...C.sup, ...C.types].join(' ') + (C.sub.length ? ' — ' + C.sub.join(' ') : ''), cost: C.cost && C.cost !== 'no cost' ? forgeCostToStr(C.cost) : front.cost,
+    mv: C.cost && C.cost !== 'no cost' ? (() => { const k = parseCost(forgeCostToStr(C.cost)); return k.g + k.col.length + k.hy.length; })() : front.mv,
+    instant: C.types.includes('Instant'), sorcery: C.types.includes('Sorcery'), permanent: !C.types.some(t => t === 'Instant' || t === 'Sorcery'),
     p: C.pt ? ptNum(C.pt[0]) : null, t: C.pt ? ptNum(C.pt[1]) : null, loy: C.loyalty ? num(C.loyalty) : front.loy,
     land: C.types.includes('Land'), creature: C.types.includes('Creature'), artifact: C.types.includes('Artifact'), enchantment: C.types.includes('Enchantment'),
     pw: C.types.includes('Planeswalker'), legendary: C.sup.includes('Legendary'), types: C.types, sub: C.sub, sup: C.sup, forge: C, img: '', sm: '', art: front.art, _sum: null
@@ -65,6 +68,24 @@ function backFaceDef(key){
   d.colors = C.colors ? C.colors.map(x => ({ white:'W', blue:'U', black:'B', red:'R', green:'G' })[x]).filter(Boolean) : front.colors;
   return (DEF[key] = d);
 }
+// a Room on the battlefield: only its unlocked doors' abilities count ("Name§d0", "§d1", "§d01")
+function roomDef(key){
+  const [base, doors] = key.split('§d'), front = def(base), C0 = front.forge;
+  if (!C0 || C0.faces.length < 2) return (DEF[key] = front);
+  const open = doors.split('').map(Number).filter(i => C0.faces[i]);
+  const fs = open.map(i => C0.faces[i]);
+  const M = Object.assign({}, C0.faces[0], { name: fs.map(f => f.name).join(' + '), K: fs.flatMap(f => f.K), A: fs.flatMap(f => f.A), T: fs.flatMap(f => f.T), S: fs.flatMap(f => f.S), R: fs.flatMap(f => f.R), svars: Object.assign({}, ...C0.faces.map(f => f.svars)), faces: C0.faces });
+  const one = open.length === 1 ? C0.faces[open[0]] : null;
+  const oc = one ? parseCost(forgeCostToStr(one.cost)) : null;
+  const d = Object.assign({}, front, { name: M.name, forge: M, cost: one ? forgeCostToStr(one.cost) : front.cost, mv: oc ? oc.g + oc.col.length + oc.hy.length : front.mv, _sum: null, img: front.img, permanent: true });
+  d.rules = forgeRules(M, d.name);
+  return (DEF[key] = d);
+}
+// the other half of split, adventure, modal double-faced and omen cards
+const altKind = name => def(String(name).split('§')[0]).forge?.alt || null;
+const HALVES = ['Split', 'Adventure', 'Modal', 'Omen'];
+const otherHalf = c => { const k = altKind(c.name); if (!HALVES.includes(k) || isRoom(c.name)) return null; const f = def(c.name.split('§')[0]).forge.faces[1]; return f ? { kind: k, face: f, key: c.name.split('§')[0] + '§1' } : null; };
+const isRoom = name => { const d = def(String(name).split('§')[0]); return !!(d.forge && d.forge.faces.length > 1 && (d.forge.faces[0].sub || []).includes('Room')); };
 const ptNum = v => /^-?\d+$/.test(String(v)) ? +v : 0;
 const num = v => v == null || v === '' ? null : (isNaN(+v) ? 0 : +v);
 function forgeCostToStr(s){ return String(s || '').split(/\s+/).filter(Boolean).map(x => `{${x}}`).join(''); }
@@ -93,6 +114,7 @@ function forgeRules(C, name){
     if (low === 'daybound') r.daybound = true;
     if (low === 'nightbound') r.nightbound = true;
     if (low === 'phasing') r.phasing = true;
+    if (low === 'specialize') r.specialize = a1 || '0';
     if (low === 'cycling') r.cycling = { cost: a1 || '2' };
     if (low === 'typecycling') r.cycling = { cost: a2 || '2', type: a1 };
   }
@@ -119,7 +141,7 @@ function forgeRules(C, name){
   const basicMana = { Plains:'W', Island:'U', Swamp:'B', Mountain:'R', Forest:'G' };
   if (C.types.includes('Land')) for (const [t, col] of Object.entries(basicMana)) if (C.sub.includes(t) && !r.mana.some(m => m.fixed && m.fixed[0] === col)) r.mana.push({ fixed:[col] });
   // enters tapped (replacement that taps the card as it enters)
-  for (const R2 of C.R){ const w = F.sv(C, R2.ReplaceWith); if (R2.Event === 'Moved' && /Battlefield/.test(R2.Destination || '') && w && w.api === 'Tap') r.etbTapped = (R2.IsPresent || R2.CheckSVar || R2.Condition || w.p.ConditionPresent) ? 'cond' : true; }
+  for (const R2 of C.R){ const w = F.sv(C, R2.ReplaceWith); if (R2.Event === 'Moved' && /Battlefield/.test(R2.Destination || '') && w && w.api === 'Tap') r.etbTapped = w.p.UnlessCost ? 'unless' : (R2.IsPresent || R2.CheckSVar || R2.Condition || w.p.ConditionPresent) ? 'cond' : true; }
   if (r.crew) r.acts.push({ cost: { mana: 0, colors: [] }, crew: r.crew, text: `Crew ${r.crew}` });
   if (r.levelUp) r.acts.push({ cost: parseForgeCost(r.levelUp), levelUp: true, text: `Level up (${r.levelUp})`, sorcery: true });
   for (const cl of r.classLevels || []) r.acts.push({ cost: parseForgeCost(cl.cost), classLevel: cl.level, text: `Class level ${cl.level} (${cl.cost})`, sorcery: true });
@@ -249,6 +271,7 @@ function stats(m){
   const st = { base: { p: d.p ?? 0, t: d.t ?? 0 }, p: 0, t: 0, kw: new Set(d.rules.kw), creature: d.creature };
   for (const e of [...(m.perm || []), ...(m.eot || [])]){ if (e.setP != null) st.base.p = e.setP; if (e.setT != null) st.base.t = e.setT; if (e.creature) st.creature = true; }
   st.p += (m.ctr || 0) - (m.minus || 0); st.t += (m.ctr || 0) - (m.minus || 0);
+  const pe = G?.perp?.[m.uid]; if (pe){ st.p += pe.p; st.t += pe.t; pe.kw.forEach(k => st.kw.add(k)); }
   for (const e of [...(m.perm || []), ...(m.eot || [])]){ st.p += e.p || 0; st.t += e.tg || 0; (e.kw || []).forEach(k => st.kw.add(k)); (e.lose || []).forEach(k => st.kw.delete(k)); }
   // old-style anthems / equipment from rules.js cards
   if (owner) for (const src of owner.bf){
@@ -330,6 +353,8 @@ function planPayment(p, cost, extra = 0){
   return plan;
 }
 function pay(p, plan){
+  const before = p.spentTurn || 0; p.spentTurn = before + plan.length;
+  for (const k of [4, 8]) if (before < k && p.spentTurn >= k) event('expend', { player: p, amount: k });
   for (const s of plan){
     if (s.sac){ toGrave(s.m, 'sacrificed for mana'); }
     else s.m.tapped = true;
@@ -350,7 +375,7 @@ const forgeQueue = [];   // Forge triggers waiting to resolve
 function event(type, data = {}){ if (!FR || !G || G.over) return; try { forgeQueue.push(...FR.collect(Object.assign({ type }, data))); } catch (e){ console.warn('trigger check failed', e); } }
 function enterBattlefield(p, card, opts = {}){
   const d = def(card.name);
-  const m = { uid: card.uid || uid(), name: card.name, ctrl: p.i, owner: opts.owner ?? p.i, tapped: !!opts.tapped || d.rules.etbTapped === true || (d.rules.etbTapped === 'maybe' && G.turn > 3 && Math.random() < .5),
+  const m = { uid: card.uid || uid(), name: card.name, ctrl: p.i, owner: opts.owner ?? p.i, tapped: !!opts.tapped || d.rules.etbTapped === true || (d.rules.etbTapped === 'maybe' && G.turn > 3 && RNG.float() < .5),
     sick: true, ctr: 0, dmg: 0, eot: [], token: !!opts.token, isCmd: p.cmdNames.includes(card.name) && !opts.token, enteredThisTurn: true };
   if (d.rules.enterCounters) m.ctr += d.rules.enterCounters === 'X' ? 1 : d.rules.enterCounters;
   for (const e of d.rules.spell || []) if (e.t === 'enterCounters') m.ctr += e.n === 'X' ? 1 : e.n;
@@ -369,9 +394,20 @@ function enterBattlefield(p, card, opts = {}){
     const w = F.sv(d.forge, R2.ReplaceWith);
     if (!(R2.Event === 'Moved' && /Battlefield/.test(R2.Destination || '') && /Card\.Self|^Self$/.test(R2.ValidCard || '') && w)) continue;
     if (w.api === 'Tap' && d.rules.etbTapped === 'cond') m.tapped = !etbCondMet(R2, m, p, w);
+    else if (w.api === 'Tap' && d.rules.etbTapped === 'unless'){
+      const uc = String(w.p.UnlessCost), rv = uc.match(/^Reveal<1\/([^/>]+)/), pl = uc.match(/^PayLife<(\d+)>/);
+      if (rv) m.tapped = !p.hand.some(c => c.uid !== m.uid && FR.valid(rv[1].replace(/;/g, ','), c, { p, remembered: [] }));
+      else if (pl) forgeQueue.unshift({ kwEtb: 'payOrTap', m, p, n: +pl[1] });
+      else m.tapped = true;
+    }
     else if (w.api !== 'Tap') forgeQueue.unshift({ etb: w, C: d.forge, m, p });
   }
   if (d.saga){ m.cn = { LORE: 0 }; forgeQueue.push({ saga: true, m, p }); }
+  if (isRoom(m.name)){
+    if (!m.name.includes('§d')) m.name = m.name.split('§')[0] + '§d0';
+    const idx = +m.name.split('§d')[1][0];
+    queueDoorTriggers(m, p, idx);
+  }
   if (d.rules.daybound || d.rules.nightbound){ if (!G.daynight) setDayNight('day'); else if (G.daynight === 'night' && !m.name.includes('§')) m.name = m.name + '§1'; }
   event('zone', { card: m, from: opts.from || 'Hand', to: 'Battlefield', ctrl: p, played: !!opts.played });
   return m;
@@ -437,6 +473,7 @@ function toGrave(m, why, forced){
 }
 // a card going to a graveyard from anywhere but the battlefield (discard, mill, resolved spell)
 function toGy(owner, card){
+  if (String(card.name).includes('§')) card.name = card.name.split('§')[0];
   const r = FR ? FR.replace('Moved', { card, from: 'Any', to: 'Graveyard' }) : {};
   if (r.redirect === 'Exile') owner.ex.push(card); else if (r.redirect === 'Library') owner.lib.push(card); else if (r.redirect === 'Hand') owner.hand.push(card); else owner.gy.push(card);
 }
@@ -568,6 +605,11 @@ async function runTriggers(){
 // keywords that act as the card enters
 async function keywordEtb({ kwEtb, m, p, n }){
   if (!findPerm(m.uid)) return;
+  if (kwEtb === 'payOrTap'){
+    const want = ai(p) ? p.life > 20 && p.hand.some(c => !def(c.name).land && canCast(p, c, false, -1) === false && canCast(p, c, false)) || p.life > 30 : await askYes(p, `${nm(m.name)}: pay ${n} life so it enters untapped?`);
+    if (want && p.life > n){ loseLife(p, n); log(`${p.name} pays ${n} life`, p.i); } else m.tapped = true;
+    return;
+  }
   if (kwEtb === 'living'){ const [germ] = await FR.makeTokens('b_0_0_phyrexian_germ', 1, p, { p, remembered: [] }); if (germ) m.attachedTo = germ.uid; }
   else if (kwEtb === 'fabricate'){
     const counters = ai(p) ? p.bf.filter(isCreature).length >= 3 : await askYes(p, `Fabricate ${n}: put ${n} +1/+1 counters on ${nm(m.name)}? (No = make ${n} 1/1 Servos)`);
@@ -904,7 +946,7 @@ async function cast(p, card, fromCz, free = false){
     pay(p, plan); p.floating = 0;
   }
   if (fromCz){ p.cz = p.cz.filter(c => c !== card); p.casts[card.name] = (p.casts[card.name] || 0) + 1; }
-  else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); }
+  else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); else { const j = p.ex.indexOf(card); if (j >= 0){ p.ex.splice(j, 1); delete card.onAdventure; } } }
   log(`${p.name} casts ${d.name}${fromCz ? ' from the command zone' : free ? ' for free' : ''}`, p.i);
   await uiTick();
   for (const m of p.bf) queueTriggers(p, m, 'castSpell', card);
@@ -941,7 +983,12 @@ async function cast(p, card, fromCz, free = false){
     }
   } else if (d.forge){
     if (d.rules.spellSA) await FR.run(d.rules.spellSA, { C: d.forge, src: card, p, x, remembered: [], chosen: {} });
-    if (!G.players.some(q => [q.hand, q.ex, q.lib, q.gy].some(z => z.includes(card)))) toGy(p, card);
+    if (!G.players.some(q => [q.hand, q.ex, q.lib, q.gy].some(z => z.includes(card)))){
+      const kind = card.name.includes('§1') ? altKind(card.name) : null;
+      if (kind === 'Adventure'){ card.name = card.name.split('§')[0]; card.onAdventure = true; p.ex.push(card); log(`${nm(card.name)} goes on an adventure`, p.i); }
+      else if (kind === 'Omen'){ card.name = card.name.split('§')[0]; p.lib.push(card); shuffle(p.lib); log(`${nm(card.name)} is shuffled into ${p.name}'s library`, p.i); }
+      else toGy(p, card);
+    }
   } else {
     let effects = d.rules.spell;
     if (d.rules.modes) effects = await chooseMode(p, d.name, d.rules.modes) || [];
@@ -1139,7 +1186,8 @@ function cardScore(p, card, fromCz){
 async function botMain(p){
   // land
   if (p.landsPlayed < landsAllowed(p)){
-    const lands = p.hand.filter(c => def(c.name).land);
+    let lands = p.hand.filter(c => def(c.name).land);
+    if (!lands.length){ const mdfc = p.hand.find(c => { const h = otherHalf(c); return h && h.kind === 'Modal' && def(h.key).land; }); if (mdfc){ mdfc.name = otherHalf(mdfc).key; lands = [mdfc]; } }
     if (lands.length){
       const need = new Set(p.hand.filter(c => !def(c.name).land).flatMap(c => parseCost(def(c.name).cost).col));
       lands.sort((a, b) => landScore(b, need) - landScore(a, need));
@@ -1148,7 +1196,8 @@ async function botMain(p){
   }
   // spells
   for (let guard = 0; guard < 15 && !G.over; guard++){
-    const opts = [...p.hand.map(c => ({ c, cz: false })), ...p.cz.map(c => ({ c, cz: true }))]
+    for (const c of p.hand.slice()){ const h = otherHalf(c); if (h && h.kind === 'Adventure' && !c.name.includes('§')){ const base = c.name; c.name = h.key; const ok = canCast(p, c, false) && cardScore(p, c) > 2 && !def(c.name).instant; if (ok){ await cast(p, c, false); await uiTick(); } else c.name = base; } }
+    const opts = [...p.hand.map(c => ({ c, cz: false })), ...p.cz.map(c => ({ c, cz: true })), ...p.ex.filter(c => c.onAdventure).map(c => ({ c, cz: false }))]
       .filter(o => !def(o.c.name).land && (!def(o.c.name).instant || cardScore(p, o.c, o.cz) > 0) && canCast(p, o.c, o.cz))
       .map(o => ({ ...o, s: cardScore(p, o.c, o.cz) })).filter(o => o.s > 0).sort((a, b) => b.s - a.s);
     if (!opts.length) break;
@@ -1156,6 +1205,8 @@ async function botMain(p){
     await uiTick();
   }
   await botAbilities(p);
+  for (const m of p.bf.slice()) for (const i of lockedDoors(m)){ const c = parseForgeCost(def(m.name.split('§')[0]).forge.faces[i].cost); if (c && planPayment(p, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0)) await unlockDoor(p, m, i); }
+  if (G.phase === 'main2') for (const m of p.bf.slice()) if (def(m.name).rules.specialize && !m.name.includes('§')) await specialize(p, m);
   for (const m of p.bf.slice()) if (m.hidden && faceUpCost(m) != null){ const c = parseForgeCost(faceUpCost(m)); if (c && planPayment(p, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0)) await turnFaceUp(p, m); }
   for (const c of p.hand.slice()){ const d = def(c.name); if (d.rules.morph && !canCast(p, c, false) && poolSize(p) >= 3) castFaceDown(p, c); }
   // cycle away cards it can't use well (extra lands late, or anything when mana is spare at end of turn)
@@ -1304,6 +1355,44 @@ async function payAbility(p, m, c, zone = 'Battlefield'){
 const costVal = o => (def(o.name).mv || 0) + (def(o.name).land ? -1 : 0) + (findPerm(o.uid) && isCreature(o) ? stats(o).p : 0);
 const counterTotal = (o, t) => !o ? 0 : t === 'Any' ? counterTypesOn(o).reduce((a, k) => a + counterTotal(o, k), 0) : t === 'P1P1' ? (o.ctr || 0) : t === 'M1M1' ? (o.minus || 0) : t === 'LOYALTY' ? (o.loyalty || 0) : ((o.cn || {})[t] || 0);
 const counterTypesOn = o => [...(o.ctr ? ['P1P1'] : []), ...(o.minus ? ['M1M1'] : []), ...Object.keys(o.cn || {}).filter(k => o.cn[k] > 0)];
+/* ---- Rooms ---- */
+function queueDoorTriggers(m, p, idx){
+  const base = m.name.split('§')[0], C0 = def(base).forge, face = C0?.faces?.[idx]; if (!face) return;
+  for (const t of face.T || []) if (t.Mode === 'UnlockDoor' && t.ThisDoor === 'True'){ const sa = F.sv(Object.assign({}, face, { svars: Object.assign({}, ...C0.faces.map(f => f.svars)) }), t.Execute); if (sa) forgeQueue.push({ etb: sa, C: def(m.name).forge, m, p }); }
+  event('unlock', { card: m, player: p, door: idx });
+  if (m.name.endsWith('§d01')) event('fullyUnlock', { card: m, player: p });
+}
+const lockedDoors = m => { if (!isRoom(m.name) || !m.name.includes('§d')) return []; const open = m.name.split('§d')[1]; return [0, 1].filter(i => !open.includes(String(i))); };
+async function unlockDoor(p, m, idx){
+  const base = m.name.split('§')[0], face = def(base).forge.faces[idx];
+  const c = parseForgeCost(face.cost); if (!c) return false;
+  const paid = await payAbility(p, m, c); if (!paid) return false;
+  m.name = base + '§d01';
+  log(`${p.name} unlocks ${face.name}`, p.i);
+  queueDoorTriggers(m, p, idx);
+  await runTriggers();
+  return true;
+}
+/* ---- specialize (Alchemy) ---- */
+const SPEC = { W: 'WHITE', U: 'BLUE', B: 'BLACK', R: 'RED', G: 'GREEN' }, BASIC_COL = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
+const cardColors = c => { const d = def(c.name); return d.land ? (d.sub || []).filter(t => BASIC_COL[t]).map(t => BASIC_COL[t]) : (d.colors || []); };
+async function specialize(p, m){
+  const d = def(m.name), C0 = d.forge; if (!d.rules.specialize || m.name.includes('§')) return false;
+  const pool = p.hand.filter(c => cardColors(c).length); if (!pool.length) return false;
+  const c = parseForgeCost(d.rules.specialize); if (!c) return false;
+  if (!planPayment(p, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0)) return false;
+  const pick = ai(p) ? pool.slice().sort((a, b) => discardValue(p, a) - discardValue(p, b))[0] : await askCard(p, pool, 'Specialize: discard a card (its color picks the version)', true);
+  if (!pick) return false;
+  const paid = await payAbility(p, m, c); if (!paid) return false;
+  const cols = cardColors(pick); const col = cols.length > 1 && !ai(p) ? cols[await askOption(p, 'Which color?', cols.map(x => SPEC[x].toLowerCase()))] : cols[0];
+  p.hand.splice(p.hand.indexOf(pick), 1); toGy(p, pick); event('discard', { card: pick, player: p });
+  const idx = C0.faces.findIndex(f => f.spec === SPEC[col]); if (idx < 0) return false;
+  m.name = m.name + '§' + idx;
+  log(`${p.name} specializes into ${nm(m.name)}`, p.i);
+  event('specialize', { card: m, player: p });
+  await runTriggers();
+  return true;
+}
 /* ---- face-down permanents (morph, disguise, manifest, cloak) ---- */
 function faceDownKey(ward){
   const key = ward ? 'facedown_ward' : 'manifest';
@@ -1658,7 +1747,7 @@ async function takeTurn(p){
     m.sick = false; m.usedLoyalty = false; m.wasBlocked = false; m.removedFromCombat = false;
     if (m.tapped){ if (FR && FR.replace('Untap', { card: m }).cancel) continue; m.tapped = false; event('untap', { card: m }); }
   }
-  for (const q of G.players){ q.lifeGainedTurn = 0; q.drawnTurn = 0; q.lifeLostTurn = 0; q.attackedTurn = false; q.leftBfTurn = false; q.landTurn = false; for (const m of q.bf) m.enteredThisTurn = false; }
+  for (const q of G.players){ q.spentTurn = 0; q.lifeGainedTurn = 0; q.drawnTurn = 0; q.lifeLostTurn = 0; q.attackedTurn = false; q.leftBfTurn = false; q.landTurn = false; for (const m of q.bf) m.enteredThisTurn = false; }
   G.attackersTurn = 0; G.diedThisTurn = 0; G.castThisTurn = 0; G.countersTurn = 0; G.leftGyTurn = 0; G.damageTurn = 0; G.stack = [];
   G.effects = (G.effects || []).filter(e => e.until !== 'NextTurn:' + p.i);
   if (p.protTurn != null && p.protTurn < G.turn) { p.prot = []; }
@@ -1776,6 +1865,7 @@ const E = {
   askCard: (p, cards, title, optional) => askCard(p, cards, title, optional),
   askYes: (p, q) => askYes(p, q),
   rollDice, flipCoin, askOption, askText, askPile, askOrder, sortTop,
+  ensureCard: async n => { try { await DS.ensureCards([n]); await F.load([n]); } catch {} },
   venture, takeInitiative, ringTempts, isBearer, phaseOut, setDayNight, turnFaceUp, faceDownKey,
   askNumber: (t, a, b, v) => askNumber(t, a, b, v),
   chooseModes: (p, name, labels, n) => chooseModes(p, name, labels, n),
@@ -2063,7 +2153,7 @@ function drawGame(){
     <div class="logline" id="plLog">${esc(G.log.slice(-1)[0]?.msg || '')}</div>
     ${UI.prompt ? `<div class="zone" style="border-color:var(--accent)"><b>${esc(UI.prompt)}</b></div>` : ''}
     ${blkMode ? `<div class="zone" style="border-color:var(--bad)"><h4>Attacking you — tap an attacker, then tap your blocker</h4><div class="cards">${blkMode.attackers.map(a => permHtml(a, (blkMode.pick === a.uid ? 'on ' : '') + 'atk')).join('')}</div></div>` : ''}
-    <div class="zone"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span><button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
+    <div class="zone"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure) ? `<button class="sm ghost" id="plAdv">Adventures (${me.ex.filter(c => c.onAdventure).length})</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
     ${me.cz.length ? `<div class="zone"><h4>Command zone</h4><div class="cards">${me.cz.map(c => `<button class="pc ${canCast(me, c, true) && myMain() ? 'cast' : ''}" data-cz="${esc(c.uid)}">${cardImg(c.name)}<span class="badge">+${cmdTax(me, c.name)}</span></button>`).join('')}</div></div>` : ''}
     <div class="zone"><h4>Creatures</h4><div class="cards" id="plCre">${cre.map(m => permHtml(m, atkSet?.has(m.uid) ? 'atk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : '')).join('') || '<span class="small dim">None</span>'}</div></div>
     ${other.length ? `<div class="zone"><h4>Other permanents</h4><div class="cards">${other.map(m => permHtml(m)).join('')}</div></div>` : ''}
@@ -2075,6 +2165,7 @@ function drawGame(){
   $('plLog').onclick = logSheet;
   $('plTools').onclick = () => toolsSheet();
   if ($('plGy')) $('plGy').onclick = () => gySheet();
+  if ($('plAdv')) $('plAdv').onclick = () => { const list = me.ex.filter(c => c.onAdventure); DS.sheet(`<h2>On an adventure</h2><div class="cards">${list.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div><p class="small dim">Tap a card to cast it from exile.</p>`); $('sheetBody').onclick = async e => { const b = e.target.closest('[data-i]'); if (!b) return; const c = list[+b.dataset.i]; if (!myMain() || !canCast(me, c, false)) return DS.toast(myMain() ? 'Not enough mana' : 'Cast it on your turn'); DS.closeSheet(); await cast(me, c, false); draw_(); }; };
   root.querySelectorAll('[data-u]').forEach(b => b.onclick = () => onPerm(findPerm(b.dataset.u)));
   root.querySelectorAll('[data-h]').forEach(b => b.onclick = () => onHand(me.hand.find(c => c.uid === b.dataset.h)));
   root.querySelectorAll('[data-cz]').forEach(b => b.onclick = () => onCz(me.cz.find(c => c.uid === b.dataset.cz)));
@@ -2357,10 +2448,14 @@ async function onHand(c){
     ${d.rules.unknown.length ? `<p class="small" style="color:var(--warn)">Not automated: ${esc(d.rules.unknown.join(' / '))}</p>` : ''}
     <div class="row">${d.land ? `<button class="pri grow" id="hPlay" ${myMain() && me.landsPlayed < landsAllowed(me) ? '' : 'disabled'}>Play land</button>` : `<button class="pri grow" id="hCast" ${(myMain() || instantOk) && canCast(me, c, false) ? '' : 'disabled'}>Cast</button>`}
     <button class="ghost" id="hDisc">Discard</button></div>
+    ${(h => h ? `<button id="hHalf" style="width:100%;margin-top:8px" ${(h.face.types.includes('Land') ? myMain() && me.landsPlayed < landsAllowed(me) : (myMain() || (UI.wait?.type === 'instant' && h.face.types.includes('Instant')))) ? '' : 'disabled'}>${h.face.types.includes('Land') ? 'Play' : 'Cast'} ${esc(h.face.name)}${h.face.cost && h.face.cost !== 'no cost' ? ` (${esc(h.face.cost)})` : ''}${h.kind === 'Adventure' ? ' — adventure' : h.kind === 'Omen' ? ' — omen' : ''}</button>` : '')(otherHalf(c))}
+    ${isRoom(c.name) ? `<div class="row" style="margin-top:8px">${def(c.name).forge.faces.slice(0, 2).map((f, i) => `<button class="grow" data-door="${i}" ${myMain() ? '' : 'disabled'}>Cast ${esc(f.name)} (${esc(f.cost)})</button>`).join('')}</div>` : ''}
  ${d.rules.morph ? `<button id="hFace" style="width:100%;margin-top:8px" ${myMain() && poolSize(me) >= 3 ? '' : 'disabled'}>Cast face down (3) — ${d.rules.morph.ward ? 'disguise' : 'morph'} ${esc(d.rules.morph.cost)}</button>` : ''}
     ${d.rules.mutate ? `<button id="hMut" style="width:100%;margin-top:8px" ${myMain() && me.bf.some(m => isCreature(m) && !(def(m.name).sub || []).includes('Human')) ? '' : 'disabled'}>Mutate (${esc(d.rules.mutate)})</button>` : ''}
  ${zoneActs(c, 'Hand').map((a, i) => `<button data-za="${i}" style="width:100%;margin-top:8px;text-align:left">Use from hand: ${esc(a.text.slice(0, 90))}</button>`).join('')}
     ${d.rules.cycling ? `<button id="hCycle" style="width:100%;margin-top:8px" ${(myMain() || UI.wait?.type === 'instant') ? '' : 'disabled'}>Cycle (${esc(d.rules.cycling.cost)})</button>` : ''}`);
+  if ($('hHalf')) $('hHalf').onclick = async () => { DS.closeSheet(); const h = otherHalf(c), base = c.name; c.name = h.key; if (def(c.name).land){ await playLand(me, c); } else if (!canCast(me, c, false)){ c.name = base; DS.toast('Not enough mana'); } else { await cast(me, c, false); if (me.hand.includes(c)) c.name = base; } draw_(); };
+  $('sheetBody').querySelectorAll('[data-door]').forEach(b => b.onclick = async () => { DS.closeSheet(); const base = c.name.split('§')[0]; c.name = base + '§d' + b.dataset.door; if (!canCast(me, c, false)){ c.name = base; DS.toast('Not enough mana'); return draw_(); } await cast(me, c, false); if (me.hand.includes(c)) c.name = base; draw_(); });
   if ($('hFace')) $('hFace').onclick = () => { DS.closeSheet(); if (!castFaceDown(me, c)) DS.toast('Not enough mana'); draw_(); };
   if ($('hMut')) $('hMut').onclick = async () => {
     DS.closeSheet();
@@ -2399,6 +2494,8 @@ function permSheet(m){
       <button data-f="tap">${m.tapped ? 'Untap' : 'Tap'}</button><button data-f="ctr+">+1/+1 counter</button>
       <button data-f="ctr-">Remove counter</button><button data-f="dmg">Deal 1 damage</button>
       <button data-f="gy">To graveyard</button><button data-f="ex">Exile</button>
+      ${m.ctrl === 0 ? lockedDoors(m).map(i => { const f = def(m.name.split('§')[0]).forge.faces[i]; return `<button data-f="door${i}" class="pri" ${myMain() ? '' : 'disabled'}>Unlock ${esc(f.name)} (${esc(f.cost)})</button>`; }).join('') : ''}
+      ${m.ctrl === 0 && d.rules.specialize && !m.name.includes('§') ? `<button data-f="spec" class="pri" ${myMain() ? '' : 'disabled'}>Specialize (${esc(d.rules.specialize)})</button>` : ''}
       ${m.hidden && m.ctrl === 0 && faceUpCost(m) != null ? `<button data-f="faceup" class="pri">Turn face up (${esc(faceUpCost(m))}) — ${esc(nm(m.hidden.name))}</button>` : ''}
       <button data-f="hand">To owner's hand</button><button data-f="ctrs">Counters…</button>${d.pw ? `<button data-f="loy+">Loyalty +1</button><button data-f="loy-">Loyalty −1</button>` : ''}
     </div>`);
@@ -2416,6 +2513,8 @@ function permSheet(m){
     if (b.id === 'pEquip'){ const plan = planPayment(you(), { g: d.rules.equip, col: [], hy: [], x: 0 }, 0); if (!plan) return DS.toast('Not enough mana'); const t = await askTarget(you(), you().bf.filter(isCreature), [], `Equip ${d.name} to?`); if (t?.perm){ pay(you(), plan); m.attachedTo = t.perm.uid; log(`You equip ${d.name}`, 0); event('attach', { source: m, card: t.perm }); await runTriggers(); } draw_(); return; }
     const f = b.dataset.f; if (!f) return;
     if (f === 'ctrs') return counterSheet(m);
+    if (f.startsWith('door')){ DS.closeSheet(); if (!(await unlockDoor(you(), m, +f.slice(4)))) DS.toast("Can't pay that cost right now"); draw_(); return; }
+    if (f === 'spec'){ DS.closeSheet(); if (!(await specialize(you(), m))) DS.toast("Can't specialize right now"); draw_(); return; }
     if (f === 'faceup'){ DS.closeSheet(); if (!(await turnFaceUp(you(), m))) DS.toast("Can't pay that cost right now"); draw_(); return; }
     if (f === 'tap') m.tapped = !m.tapped;
     if (f === 'ctr+') m.ctr = (m.ctr || 0) + 1;
@@ -2557,5 +2656,5 @@ function diceTool(back, embed){
 }
 
 // public for testing
-window.Play = { get G(){ return G; }, _: { castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
+window.Play = { get G(){ return G; }, _: { unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
 })();
