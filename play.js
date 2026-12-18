@@ -2721,6 +2721,7 @@ function drawPlay(){
   const saved = load();
   const S = DS.S();
   root.innerHTML = `<div class="setup">
+    <div class="card"><div class="row" style="align-items:center"><div class="grow"><h2 style="margin:0">Table tool</h2><p class="small dim" style="margin:2px 0 0">For real games: life, commander damage, poison, dice</p></div><button class="pri" id="pTable">Open</button></div></div>
     ${saved?.G && !saved.G.over ? `<div class="card"><h2>Game in progress</h2><p class="small dim">Turn ${saved.G.turn} · ${saved.G.players.map(p => esc(p.name)).join(' vs ')}</p><div class="row"><button class="pri grow" id="pResume">Resume</button><button class="ghost" id="pDrop">Abandon</button></div></div>` : ''}
     <div class="card"><h2>Playtest</h2>
       <p class="small dim" style="margin-top:0">Play your deck against 1–3 bots. The bots play lands, cast spells, attack and block using the parts of each card's text the app understands.</p>
@@ -2755,6 +2756,7 @@ function drawPlay(){
   setup.mine = $('pMine').value;
   drawMinePre();
   $('pN').onclick = e => { const b = e.target.closest('button'); if (!b) return; const n = +b.dataset.n; while (setup.bots.length < n) setup.bots.push({ kind:'precon', idx:null }); setup.bots.length = n; drawPlay(); };
+  $('pTable').onclick = () => tableTool();
   $('pPlane').onclick = () => { setup.planechase = !setup.planechase; $('pPlane').querySelector('button').classList.toggle('on', setup.planechase); };
   $('pArch').onclick = e => { const b = e.target.closest('button'); if (!b) return; setup.archenemy = b.dataset.k; $('pArch').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
   $('pAsk').onclick = e => { const b = e.target.closest('button'); if (!b) return; setup.askMode = b.dataset.k; $('pAsk').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
@@ -3407,6 +3409,87 @@ function toolsSheet(opt = {}){
   $('tDone').onclick = () => { DS.closeSheet(); opt.onDone?.(); };
 }
 
+/* ---------------------------------------------------------------------
+   Table tool: a life counter for real games at the table (saved in the browser)
+   --------------------------------------------------------------------- */
+const TT_KEY = 'ds_table';
+function ttLoad(){ try { return JSON.parse(localStorage.getItem(TT_KEY)); } catch { return null; } }
+function ttSave(t){ try { localStorage.setItem(TT_KEY, JSON.stringify(t)); } catch {} }
+function ttNew(n, life){ return { n, life, players: Array.from({ length: n }, (_, i) => ({ name: `Player ${i + 1}`, life, poison: 0, cmd: {} })) }; }
+const TT_COLORS = ['#3b2f5c', '#1f4a3a', '#5a2a2a', '#22405e'];
+function tableTool(){
+  let t = ttLoad() || ttNew(4, 40);
+  let el = document.getElementById('tableTool');
+  if (!el){ el = document.createElement('div'); el.id = 'tableTool'; document.body.appendChild(el); }
+  el.style.cssText = 'position:fixed;inset:0;z-index:60;background:#0e1016;color:#fff;display:flex;flex-direction:column;touch-action:manipulation;user-select:none;font-family:Inter,system-ui,sans-serif';
+  let detail = null;   // player index whose commander damage / poison panel is open
+  const draw = () => {
+    const n = t.players.length;
+    const rot = i => (n === 2 ? i === 0 : i < Math.ceil(n / 2) && n > 2 && i < 2) ? 'transform:rotate(180deg)' : '';
+    el.innerHTML = `
+      <div style="display:grid;flex:1;gap:4px;padding:4px;grid-template-columns:${n === 2 ? '1fr' : '1fr 1fr'};grid-template-rows:${n <= 2 ? '1fr 1fr' : '1fr 1fr'}">
+        ${t.players.map((p, i) => { const cmdTotal = Object.values(p.cmd).reduce((a, b) => a + b, 0); const dead = p.life <= 0 || p.poison >= 10 || Object.values(p.cmd).some(v => v >= 21);
+          return `<div style="position:relative;border-radius:16px;background:${TT_COLORS[i % 4]};display:flex;flex-direction:column;align-items:center;justify-content:center;${n === 3 && i === 2 ? 'grid-column:1 / span 2;' : ''}${rot(i)};${dead ? 'opacity:.45' : ''}">
+            <button data-name="${i}" style="position:absolute;top:8px;left:10px;background:none;border:0;color:#fff;font:600 14px Inter,system-ui;opacity:.85">${esc(p.name)} ✎</button>
+            <button data-more="${i}" style="position:absolute;top:6px;right:8px;background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:10px;padding:6px 10px;font-size:13px">☠ ${p.poison} · ⚔ ${cmdTotal}</button>
+            <div style="display:flex;align-items:center;gap:6px;width:100%;justify-content:space-between">
+              <div style="display:flex;flex-direction:column;gap:6px;padding-left:8px"><button data-d="${i}:-1" class="ttb">−1</button><button data-d="${i}:-5" class="ttb">−5</button></div>
+              <div style="font:800 ${n <= 2 ? 96 : 64}px Inter,system-ui;line-height:1">${p.life}</div>
+              <div style="display:flex;flex-direction:column;gap:6px;padding-right:8px"><button data-d="${i}:1" class="ttb">+1</button><button data-d="${i}:5" class="ttb">+5</button></div>
+            </div>
+            ${dead ? '<div style="font-size:13px;margin-top:6px">💀 out</div>' : ''}
+          </div>`; }).join('')}
+      </div>
+      <div style="display:flex;gap:6px;padding:6px 8px calc(6px + env(safe-area-inset-bottom))">
+        <button id="ttDice" class="pri" style="flex:1;padding:12px">🎲 Dice / coin</button>
+        <button id="ttReset" class="ghost" style="flex:1;padding:12px;color:#fff">New game</button>
+        <button id="ttClose" class="ghost" style="padding:12px 16px;color:#fff">Close</button>
+      </div>
+      <style>#tableTool .ttb{width:54px;height:48px;border-radius:14px;border:0;background:rgba(255,255,255,.14);color:#fff;font:700 18px Inter,system-ui}#tableTool .ttb:active{background:rgba(255,255,255,.3)}</style>
+      ${detail != null ? ttDetail(t, detail) : ''}`;
+    el.onclick = e => {
+      const b = e.target.closest('button'); if (!b) { if (e.target.id === 'ttShade'){ detail = null; draw(); } return; }
+      if (b.dataset.d){ const [i, d] = b.dataset.d.split(':').map(Number); t.players[i].life += d; ttSave(t); draw(); return; }
+      if (b.dataset.name){ const i = +b.dataset.name, v = prompt('Name', t.players[i].name); if (v){ t.players[i].name = v.slice(0, 20); ttSave(t); draw(); } return; }
+      if (b.dataset.more){ detail = +b.dataset.more; draw(); return; }
+      if (b.dataset.poison){ const [i, d] = b.dataset.poison.split(':').map(Number); t.players[i].poison = Math.max(0, t.players[i].poison + d); ttSave(t); draw(); return; }
+      if (b.dataset.cmd){ const [i, j, d] = b.dataset.cmd.split(':').map(Number); const p = t.players[i]; p.cmd[j] = Math.max(0, (p.cmd[j] || 0) + d); p.life -= d; ttSave(t); draw(); return; }
+      if (b.id === 'ttDone'){ detail = null; draw(); return; }
+      if (b.id === 'ttDice'){ const box = document.createElement('div'); box.id = 'ttDiceBox'; box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:61;background:#171a22;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));max-height:80vh;overflow:auto'; el.appendChild(box); const inner = document.createElement('div'); box.appendChild(inner); diceTool(() => box.remove(), inner); return; }
+      if (b.id === 'ttReset'){ ttSetup(t, nt => { t = nt; ttSave(t); draw(); }); return; }
+      if (b.id === 'ttClose'){ el.remove(); return; }
+    };
+  };
+  draw();
+}
+function ttDetail(t, i){
+  const p = t.players[i];
+  return `<div id="ttShade" style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:61"></div>
+    <div style="position:fixed;left:0;right:0;bottom:0;z-index:62;background:#171a22;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))">
+      <h2 style="margin:0 0 10px">${esc(p.name)}</h2>
+      <div class="row" style="align-items:center;margin-bottom:10px"><span class="grow">☠ Poison${p.poison >= 10 ? ' — out!' : ''}</span><button class="sm" data-poison="${i}:-1">−</button><b style="min-width:34px;text-align:center">${p.poison}</b><button class="sm" data-poison="${i}:1">+</button></div>
+      <p class="small dim" style="margin:0 0 6px">Commander damage taken (also lowers life)</p>
+      ${t.players.map((q, j) => j === i ? '' : `<div class="row" style="align-items:center;margin-bottom:6px"><span class="grow">⚔ from ${esc(q.name)}${(p.cmd[j] || 0) >= 21 ? ' — out!' : ''}</span><button class="sm" data-cmd="${i}:${j}:-1">−</button><b style="min-width:34px;text-align:center">${p.cmd[j] || 0}</b><button class="sm" data-cmd="${i}:${j}:1">+</button></div>`).join('')}
+      <button class="pri" id="ttDone" style="width:100%;margin-top:10px">Done</button>
+    </div>`;
+}
+function ttSetup(t, done){
+  const host = document.getElementById('tableTool');
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;inset:0;z-index:63;background:rgba(0,0,0,.6);display:flex;align-items:flex-end';
+  let n = t.players.length, life = t.life || 40;
+  const paint = () => { box.innerHTML = `<div style="width:100%;background:#171a22;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));color:#fff">
+      <h2 style="margin:0 0 10px">New game</h2>
+      <p class="small dim" style="margin:0 0 6px">Players</p><div class="row" style="gap:6px;margin-bottom:12px">${[2, 3, 4].map(k => `<button class="${n === k ? 'pri' : 'ghost'} grow" data-n="${k}" style="color:#fff">${k}</button>`).join('')}</div>
+      <p class="small dim" style="margin:0 0 6px">Starting life</p><div class="row" style="gap:6px;margin-bottom:14px">${[20, 30, 40].map(k => `<button class="${life === k ? 'pri' : 'ghost'} grow" data-l="${k}" style="color:#fff">${k}</button>`).join('')}</div>
+      <button class="pri" id="tsGo" style="width:100%">Start (keeps names)</button><button class="ghost" id="tsX" style="width:100%;margin-top:8px;color:#fff">Cancel</button></div>`; };
+  paint(); host.appendChild(box);
+  box.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation();
+    if (b.dataset.n){ n = +b.dataset.n; paint(); }
+    if (b.dataset.l){ life = +b.dataset.l; paint(); }
+    if (b.id === 'tsX') box.remove();
+    if (b.id === 'tsGo'){ const nt = ttNew(n, life); nt.players.forEach((p, i) => { if (t.players[i]) p.name = t.players[i].name; }); box.remove(); done(nt); } };
+}
 // free dice roller: any die, any count, coin flip — tap to roll, crypto RNG
 function diceTool(back, embed){
   const st = diceTool.st ||= { sides: 20, n: 1 };
