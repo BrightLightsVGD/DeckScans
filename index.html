@@ -494,6 +494,9 @@ function trim(c){
     ci: c.color_identity || [], legal: c.legalities?.commander || 'legal',
     img: img.normal || '', sm: img.small || '', art: img.art_crop || '',
     uri: c.scryfall_uri || '',
+    // for the game engine: front face rules, body and keywords
+    v3: 1, ftext: face.oracle_text ?? c.oracle_text ?? '', ftype: face.type_line || c.type_line || '', fcost: face.mana_cost ?? c.mana_cost ?? '',
+    pw: c.power ?? face.power ?? null, tg: c.toughness ?? face.toughness ?? null, loy: c.loyalty ?? face.loyalty ?? null, kwl: c.keywords || [],
     tk: (c.all_parts || []).filter(x => x.component === 'token' || /emblem/i.test(x.type_line || '')).filter(x => x.name !== c.name).map(x => ({ id:x.id, name:x.name })),
     anyNum: /any number of cards named/i.test(text),
     canCmd: (/legendary/i.test(type) && /creature/i.test(type)) || /can be your commander/i.test(text),
@@ -502,10 +505,10 @@ function trim(c){
 }
 let fetchQ = Promise.resolve();
 function ensureCards(names){
-  const need = [...new Set(names)].filter(n => n && (!CARDS[n] || !CARDS[n].tk));   // .tk = newer card info with tokens
+  const need = [...new Set(names)].filter(n => n && (!CARDS[n] || !CARDS[n].v3));   // .v3 = newest card info (tokens + game data)
   if (!need.length) return Promise.resolve();
   fetchQ = fetchQ.then(async () => {
-    const todo = need.filter(n => !CARDS[n] || !CARDS[n].tk);
+    const todo = need.filter(n => !CARDS[n] || !CARDS[n].v3);
     for (let i = 0; i < todo.length; i += 75){
       try {
         const r = await fetch(API + '/cards/collection', { method:'POST', headers:{'Content-Type':'application/json'},
@@ -540,6 +543,7 @@ function go(v){
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'deck' && b.dataset.v === 'decks')));
   if (v !== 'scan') stopCam();
   render(); scrollTo(0, 0);
+  window.DS?.onView?.(v);
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.v));
 function render(){
@@ -1753,9 +1757,12 @@ async function boot(){
   }
 }
 $('bootRetry').onclick = boot;
-window.DS = { readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS };  // handy for testing
+window.DS = { readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
+  ensureCards, go, view: () => view, sheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }
 </script>
+<script src="rules.js"></script>
+<script src="play.js"></script>
 </body>
 </html>
