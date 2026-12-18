@@ -322,6 +322,10 @@ function runtime(E){
       case 'IsMonstrous': return !!o.monstrous;
       case 'kicked': case 'Kicked': return (o.kicked || 0) > 0;
       case 'renowned': return !!o.renowned;
+      case 'Paired': return !!(o.pairedWith && E.findPerm(o.pairedWith));
+      case 'PairedWith': return !!(ctx.srcPerm && o.uid === (E.findPerm(ctx.srcPerm.uid) || {}).pairedWith);
+      case 'tributed': return !o.notTributed;
+      case 'nottributed': case 'notTributed': return !!o.notTributed;
       case 'notrenowned': case 'notRenowned': return !o.renowned;
       case 'notkicked': case 'notKicked': case 'NotKicked': return !(o.kicked > 0);
       case 'kicked1': return (o.kicked || 0) >= 1;
@@ -599,7 +603,7 @@ function runtime(E){
         case 'TargetedAndYou': out.push(...(ctx.tgts || []), ctx.p); break;
         case 'Remembered': case 'RememberedLKI': case 'DelayTriggerRemembered': case 'DelayTriggerRememberedLKI': out.push(...(ctx.remembered || [])); break;
         case 'RememberedController': out.push(...(ctx.remembered || []).map(o => isPlayer(o) ? o : ctrlOf(o))); break;
-        case 'Imprinted': case 'ExiledWith': out.push(...(ctx.imprinted || [])); break;
+        case 'Imprinted': case 'ExiledWith': { const sp = ctx.srcPerm && (E.findPerm(ctx.srcPerm.uid) || ctx.srcPerm); out.push(...(ctx.imprinted || []), ...((sp && sp.exiledWith) || []).filter(c => !(ctx.imprinted || []).includes(c))); break; }
         case 'ChosenCard': out.push(...(ctx.chosen?.cards || [])); break;
         case 'ChosenPlayer': if (ctx.chosen?.player) out.push(ctx.chosen.player); break;
         case 'Enchanted': case 'Equipped': { const a = self && E.findPerm(self.uid); const tgt = a?.attachedTo && E.findPerm(a.attachedTo); if (tgt) out.push(tgt); break; }
@@ -1096,10 +1100,17 @@ function runtime(E){
       const names = (p.Choices || '').split(',').map(s => s.trim());
       const n = amount(p.CharmNum ?? 1, ctx), modes = names.map(nm => ({ nm, sa: sv(ctx.C, nm) })).filter(m => m.sa);
       let pick;
-      if (E.ai(ctx.p)){
+      if (modes.some(m => m.sa.p.ModeCost != null)){
+        const costOf = m => String(m.sa.p.ModeCost || '0');
+        const ok = modes.filter(m => E.canPayMana(ctx.p, costOf(m)));
+        const m0 = !ok.length ? modes[0] : E.ai(ctx.p) ? ok[ok.length - 1] : ok[await E.askOption(ctx.p, `${E.def(ctx.src.name).name}: choose a tier`, ok.map(m => `${m.sa.p.PrecostDesc || m.nm} (+${costOf(m)}) — ${clean(m.sa.p.SpellDescription || '')}`))];
+        if (m0 && costOf(m0) !== '0') await E.payMana(ctx.p, costOf(m0));
+        pick = [m0];
+      }
+      else if (E.ai(ctx.p)){
         const score = sa => { let s = 0, x = sa; for (let i = 0; x && i < 6; i++){ s += ({ Destroy:6, ChangeZone:4, DealDamage:4, Draw:4, Token:4, PutCounter:3, Counter:5, Pump:2, GainLife:1 }[x.api] || 1); x = sv(ctx.C, x.p.SubAbility); } return s + RNG.float(); };
         pick = modes.slice().sort((a, b) => score(b.sa) - score(a.sa)).slice(0, n);
-      } else pick = await E.chooseModes(ctx.p, E.def(ctx.src.name).name, modes.map(m => clean(m.sa.p.SpellDescription || m.sa.api)), n).then(ix => ix.map(i => modes[i]));
+      } else if (!pick) pick = await E.chooseModes(ctx.p, E.def(ctx.src.name).name, modes.map(m => clean(m.sa.p.SpellDescription || m.sa.api)), n).then(ix => ix.map(i => modes[i]));
       for (const m of pick) await run(m.sa, Object.assign({}, ctx, { tgts: [] }));
     },
     async Shuffle(p, ctx){ for (const q of defined(p.Defined || 'You', ctx).filter(isPlayer)) E.shuffle(q.lib); },
