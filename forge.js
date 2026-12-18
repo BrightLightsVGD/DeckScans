@@ -320,6 +320,10 @@ function runtime(E){
       case 'IsCommander': return !!o.isCmd || (ownerOf(o)?.cmdNames || []).includes(o.name);
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
+      case 'kicked': case 'Kicked': return (o.kicked || 0) > 0;
+      case 'notkicked': case 'notKicked': case 'NotKicked': return !(o.kicked > 0);
+      case 'kicked1': return (o.kicked || 0) >= 1;
+      case 'kicked2': return (o.kicked || 0) >= 2;
       case 'IsRingbearer': return E.isBearer(o);
       case 'Room': return (E.def(o.name).sub || []).includes('Room');
       case 'IsUnlocked': return !!o.doors;
@@ -500,6 +504,7 @@ function runtime(E){
       case 'YourCountersEnergy': return (me.pc || {}).ENERGY || 0;
       case 'DungeonsCompleted': case 'YouCompletedDungeons': return me.dungeonsDone || 0;
       case 'Initiative': return E.G().initiative === me.i ? 1 : 0;
+      case 'TimesKicked': case 'Kicked': return ctx.src?.kicked || 0;
       case 'CardIntensity': return (E.G().intensity || {})[ctx.src?.uid] || 0;
       case 'YourCountersExperience': return (me.pc || {}).EXPERIENCE || 0;
       case 'YourCountersRad': return me.rad || 0;
@@ -682,10 +687,10 @@ function runtime(E){
       while (out.length < min && ranked.length > out.length){ const r = ranked.find(x => !out.includes(x.o)); if (!r) break; out.push(r.o); }
       if (out.some(o => (isPlayer(o) ? o : ctrlOf(o)) !== ctx.p)) E.event('crime', { player: ctx.p });
       for (const o of out) if (isPerm(o)) E.event('targeted', { card: o, source: ctx.src, player: ctx.p, spell: !isPerm(ctx.src) });
-      return out;
+      return wardCheck(out, ctx);
     }
     const chosen = [];
-    const done = list => { if (list.some(o => (isPlayer(o) ? o : ctrlOf(o)) !== ctx.p)) E.event('crime', { player: ctx.p }); for (const o of list) if (isPerm(o)) E.event('targeted', { card: o, source: ctx.src, player: ctx.p, spell: !isPerm(ctx.src) }); return list; };
+    const done = list => { if (list.some(o => (isPlayer(o) ? o : ctrlOf(o)) !== ctx.p)) E.event('crime', { player: ctx.p }); for (const o of list) if (isPerm(o)) E.event('targeted', { card: o, source: ctx.src, player: ctx.p, spell: !isPerm(ctx.src) }); return wardCheck(list, ctx); };
     for (let i = 0; i < max; i++){
       const left = objs.filter(o => !chosen.includes(o));
       if (!left.length) break;
@@ -696,6 +701,15 @@ function runtime(E){
     return done(chosen);
   }
 
+  async function wardCheck(list, ctx){
+    for (const o of list){
+      if (!isPerm(o) || ctrlOf(o) === ctx.p) continue;
+      const w = E.def(o.name).rules?.ward ?? (E.stats(o).granted || []).map(g => g.kw).find(k => /^Ward:/.test(k || ''))?.slice(5);
+      if (w == null) continue;
+      if (!(await E.payWard(ctx.p, w, o))){ E.log(`🛡️ ${E.def(o.name).name}'s ward counters ${E.def(ctx.src.name).name}`, ctrlOf(o).i); return null; }
+    }
+    return list;
+  }
   /* ---------- conditions ---------- */
   function condOK(p, ctx){
     if (p.ConditionPresent || p.IsPresent){
@@ -716,7 +730,9 @@ function runtime(E){
     if (p.ConditionDefined && p.ConditionPresent == null){ /* rare */ }
     if (p.ConditionPlayerTurn === 'True' && E.G().active !== ctx.p.i) return false;
     if (p.ConditionYourTurn === 'True' && E.G().active !== ctx.p.i) return false;
-    if (p.Condition === 'Kicked') return false;
+    if (p.Condition === 'Kicked') return (ctx.src?.kicked || 0) > 0;
+    if (/^Kicked (\d)$/.test(p.Condition || '')) return (ctx.src?.kicked || 0) >= +p.Condition.slice(-1);
+    if (p.Condition === 'NotKicked') return !(ctx.src?.kicked);
     return true;
   }
 
@@ -736,7 +752,8 @@ function runtime(E){
       if (go){
         const redir = ctx.src && ctx.src.redirectBy != null && E.G().players[ctx.src.redirectBy];
         const tg = await chooseTargets(sa, redir && redir !== ctx.p ? Object.assign({}, ctx, { p: redir }) : ctx);
-        if (p.ValidTgts && !tg.length && (p.TargetMin == null || amount(p.TargetMin, ctx) > 0) && sa.api !== 'Counter') go = false;
+        if (tg === null){ go = false; ctx.wardCountered = true; }
+        else if (p.ValidTgts && !tg.length && (p.TargetMin == null || amount(p.TargetMin, ctx) > 0) && sa.api !== 'Counter') go = false;
         else ctx.tgts = tg;
       }
       if (go){

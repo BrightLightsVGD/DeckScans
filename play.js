@@ -98,7 +98,7 @@ function forgeRules(C, name){
     if (R.PLAYED_KW.has(low) || ['infect','prowess','undying','persist','changeling','wither','toxic','annihilator','fear','intimidate','unblockable'].includes(low)) r.kw.push(low);
     if (low === 'equip') r.equip = parseInt(a1) || 0;
     if (low === 'enchant') r.enchant = a1;
-    if (low === 'etbcounter' && (a1 || '').toUpperCase() === 'P1P1') r.enterCounters = /^\d+$/.test(a2) ? +a2 : 1;
+    if (low === 'etbcounter' && a1) (r.etbCounters ||= []).push({ type: a1.toUpperCase(), n: a2 || '1', cond: k.split(':')[3] });
     if (low === 'toxic') r.toxic = +a1 || 1;
     if (low.startsWith('protection')) r.kw.push(k.includes(':') ? 'protection:' + a1 : low);
     if (low === 'living weapon') r.livingWeapon = true;
@@ -115,6 +115,28 @@ function forgeRules(C, name){
     if (low === 'nightbound') r.nightbound = true;
     if (low === 'phasing') r.phasing = true;
     if (low === 'specialize') r.specialize = a1 || '0';
+    if (low === 'ward') r.ward = k.slice(k.indexOf(':') + 1) || '0';
+    if (low === 'kicker') r.kicker = [a1, a2].filter(Boolean);
+    if (low === 'multikicker') r.multikicker = a1;
+    if (low === 'flashback') r.flashback = k.slice(k.indexOf(':') + 1);
+    if (low === 'escape') r.escape = k.slice(k.indexOf(':') + 1);
+    if (low === 'jump-start') r.jumpstart = true;
+    if (low === 'retrace') r.retrace = true;
+    if (low === 'buyback') r.buyback = k.slice(k.indexOf(':') + 1);
+    if (low === 'landwalk') r.landwalk = a1;
+    if (low === 'convoke') r.convoke = true;
+    if (low === 'improvise') r.improvise = true;
+    if (low === 'delve') r.delve = true;
+    if (low === 'affinity') r.affinity = a1;
+    if (low === 'cascade') r.cascade = (r.cascade || 0) + 1;
+    if (low === 'storm') r.storm = true;
+    if (low === 'exalted') r.exalted = (r.exalted || 0) + 1;
+    if (low === 'bushido') r.bushido = +a1 || 1;
+    if (low === 'flanking') r.flanking = true;
+    if (low === 'shadow') r.shadow = true;
+    if (low === 'horsemanship') r.horsemanship = true;
+    if (low === 'skulk') r.skulk = true;
+    if (low === 'etbreplacement') (r.etbRepl ||= []).push({ kind: a1, svar: a2, optional: /:Optional/.test(k) });
     if (low === 'cycling') r.cycling = { cost: a1 || '2' };
     if (low === 'typecycling') r.cycling = { cost: a2 || '2', type: a1 };
   }
@@ -127,7 +149,7 @@ function forgeRules(C, name){
       if (/^Combo ColorIdentity/.test(pr)) r.mana.push({ any:true, cmd:true, n });
       else if (/^(Any|Combo Any|Chosen)$/.test(pr)) r.mana.push({ any:true, n });
       else if (/^Combo /.test(pr)) r.mana.push({ choice: pr.slice(6).split(/\s+/), n:1 });
-      else if (/^[WUBRGC]( [WUBRGC])*$/.test(pr)) r.mana.push({ fixed: pr.split(' ').flatMap(c => Array(n).fill(c)) });
+      else if (/^[WUBRGC]( [WUBRGC])*$/.test(pr)) r.mana.push({ fixed: pr.split(' ').flatMap(c => Array(n).fill(c)), amt: /^\d+$/.test(sa.p.Amount || '1') ? null : sa.p.Amount });
       continue;
     }
     if (sa.api === 'Mana' && /^T Sac<1\/CARDNAME/.test(cost.trim())){ r.sacMana = { any:true, n:1 }; continue; }
@@ -309,6 +331,7 @@ function parseCost(str){
   return c;
 }
 // Every untapped thing that can make mana right now: [{ m, opts:[colors], n }]
+let CAST_FOR = null;   // the spell being paid for (convoke, improvise, delve)
 function manaSources(p){
   const out = [], cmdCols = new Set(p.cmdNames.flatMap(n => def(n).ci));
   for (const m of p.bf){
@@ -319,7 +342,8 @@ function manaSources(p){
     if (!list.length && FR){ const g = stats(m).granted || []; const ab = g.find(x => x.sa.api === 'Mana' && /^T$/.test((x.sa.p.Cost || '').trim())); if (ab){ const pr = (ab.sa.p.Produced || 'Any').trim(); list = [/^Any|Combo Any/.test(pr) ? { any:true, n:1 } : /^[WUBRGC]$/.test(pr) ? { fixed:[pr] } : { any:true, n:1 }]; } }
     for (const mn of list){
       let src;
-      if (mn.fixed) src = { m, opts: [mn.fixed[0]], n: mn.fixed.length, fixed: mn.fixed };
+      if (mn.fixed) src = { m, opts: [mn.fixed[0]], n: mn.amt && FR ? Math.max(0, FR.amount(mn.amt, { C: d.forge, src: m, srcPerm: m, p, remembered: [], chosen: {} })) : mn.fixed.length, fixed: mn.fixed };
+      if (src && src.n === 0) continue;
       else if (mn.choice) src = { m, opts: mn.choice, n: mn.n || 1 };
       else if (mn.any) src = { m, opts: mn.cmd ? (cmdCols.size ? [...cmdCols] : ['C']) : COLORS, n: mn.n || 1 };
       if (src && FR && G && !G.over){ const b = FR.manaBonus(m, p); src.n = src.n * (b.mult || 1) + (b.extra || 0); }
@@ -328,12 +352,19 @@ function manaSources(p){
     }
   }
   for (const m of p.bf) if (!m.tapped && def(m.name).rules.sacMana) out.push({ m, opts: COLORS, n: 1, sac: true });
+  const cr = CAST_FOR && CAST_FOR.p === p ? def(CAST_FOR.card.name).rules : null;
+  if (cr){
+    const used = new Set(out.map(s => s.m));
+    if (cr.convoke) for (const m of p.bf) if (!m.tapped && isCreature(m) && !used.has(m)) out.push({ m, opts: (def(m.name).colors || []).length ? [...def(m.name).colors] : [], n: 1, late: true, convoke: true });
+    if (cr.improvise) for (const m of p.bf) if (!m.tapped && def(m.name).artifact && !used.has(m) && !(isCreature(m) && cr.convoke)) out.push({ m, opts: [], n: 1, late: true });
+    if (cr.delve) for (const c of p.gy) if (c !== CAST_FOR.card) out.push({ gy: c, opts: [], n: 1, delve: true });
+  }
   return out;
 }
 const poolSize = p => manaSources(p).reduce((a, s) => a + s.n, 0);
 // Work out which sources to tap for a cost. Returns list or null.
 function planPayment(p, cost, extra = 0){
-  const srcs = manaSources(p).sort((a, b) => (a.sac - b.sac) || (a.opts.length - b.opts.length) || (b.n - a.n));
+  const srcs = manaSources(p).sort((a, b) => (!!a.late - !!b.late) || (!!b.delve - !!a.delve) || (a.sac - b.sac) || (a.opts.length - b.opts.length) || (b.n - a.n));
   const used = new Set(), plan = [];
   let leftover = 0;   // extra mana from multi-mana sources
   const need = [...cost.col], hy = cost.hy.map(h => h.filter(x => x !== 'G2'));
@@ -356,6 +387,7 @@ function pay(p, plan){
   const before = p.spentTurn || 0; p.spentTurn = before + plan.length;
   for (const k of [4, 8]) if (before < k && p.spentTurn >= k) event('expend', { player: p, amount: k });
   for (const s of plan){
+    if (s.delve){ const i = p.gy.indexOf(s.gy); if (i >= 0){ p.gy.splice(i, 1); p.ex.push(s.gy); } continue; }
     if (s.sac){ toGrave(s.m, 'sacrificed for mana'); }
     else s.m.tapped = true;
   }
@@ -365,6 +397,7 @@ function castCost(p, card, fromCz){
   const d = def(card.name), c = parseCost(d.cost);
   if (fromCz) c.g += cmdTax(p, card.name);
   if (FR){ const red = FR.costReduction(p, card); c.g = Math.max(0, c.g - red); }
+  if (d.rules.affinity && FR){ const n = p.bf.filter(o => FR.valid(d.rules.affinity, o, { p, remembered: [] })).length; c.g = Math.max(0, c.g - n); }
   return c;
 }
 
@@ -377,7 +410,12 @@ function enterBattlefield(p, card, opts = {}){
   const d = def(card.name);
   const m = { uid: card.uid || uid(), name: card.name, ctrl: p.i, owner: opts.owner ?? p.i, tapped: !!opts.tapped || d.rules.etbTapped === true || (d.rules.etbTapped === 'maybe' && G.turn > 3 && RNG.float() < .5),
     sick: true, ctr: 0, dmg: 0, eot: [], token: !!opts.token, isCmd: p.cmdNames.includes(card.name) && !opts.token, enteredThisTurn: true };
-  if (d.rules.enterCounters) m.ctr += d.rules.enterCounters === 'X' ? 1 : d.rules.enterCounters;
+  for (const e of d.rules.etbCounters || []){
+    const ctx = { C: d.forge, src: Object.assign({}, card, m, { x: card.x, kicked: card.kicked }), srcPerm: m, p, x: card.x || 0, remembered: [], chosen: {} };
+    if (e.cond && e.cond !== 'no Condition' && FR && FR.condOK && !FR.condOK((F.parseParams ? F.parseParams('X | ' + e.cond).p : {}), ctx)) continue;
+    const n = /^\d+$/.test(e.n) ? +e.n : (FR ? FR.amount(e.n, ctx) : 0);
+    if (n > 0) addCounter(m, e.type, n);
+  }
   for (const e of d.rules.spell || []) if (e.t === 'enterCounters') m.ctr += e.n === 'X' ? 1 : e.n;
   if (d.pw) m.loyalty = d.loy || 3;
   if (opts.ctrOverride) m.ctr = opts.ctrOverride;
@@ -403,6 +441,8 @@ function enterBattlefield(p, card, opts = {}){
     else if (w.api !== 'Tap') forgeQueue.unshift({ etb: w, C: d.forge, m, p });
   }
   if (d.saga){ m.cn = { LORE: 0 }; forgeQueue.push({ saga: true, m, p }); }
+  if (card.kicked) m.kicked = card.kicked;
+  for (const e of [...(d.rules.etbRepl || [])].reverse()){ const sa = F.sv(d.forge, e.svar); if (sa) forgeQueue.unshift({ etb: sa, C: d.forge, m, p, optional: e.optional ? (e.kind === 'Copy' ? `Have ${d.name} enter as a copy of a creature?` : `${d.name}: use its "as this enters" option?`) : null }); }
   if (isRoom(m.name)){
     if (!m.name.includes('§d')) m.name = m.name.split('§')[0] + '§d0';
     const idx = +m.name.split('§d')[1][0];
@@ -584,7 +624,7 @@ async function runTriggers(){
       try {
         if (it.kwEtb) await keywordEtb(it);
         else if (it.sa){ await FR.run(it.sa, it.ctx); }
-        else if (it.etb){ await FR.run(it.etb, { C: it.C, src: it.m, srcPerm: it.m, p: it.p, remembered: [], chosen: {} }); }
+        else if (it.etb){ if (it.optional && !ai(it.p) && !(await askYes(it.p, it.optional))) continue; if (it.optional && ai(it.p) && it.etb.api === 'Clone' && !allPerms().some(o => o !== it.m && isCreature(o))) continue; await FR.run(it.etb, { C: it.C, src: it.m, srcPerm: it.m, p: it.p, remembered: [], chosen: {} }); }
         else if (it.saga){ await sagaStep(it.m, it.p); }
         else { if (it.ctx?.p?.lost) continue; await FR.fire(it); }
       } catch (e){ console.warn(e); log(`⚠️ ${e.message}`); }
@@ -895,7 +935,7 @@ function canCast(p, card, fromCz, extra = 0){
   const d = def(card.name);
   if (d.land) return false;
   const cost = castCost(p, card, fromCz);
-  return !!planPayment(p, cost, extra - (p.floating || 0));
+  CAST_FOR = { p, card }; try { return !!planPayment(p, cost, extra - (p.floating || 0)); } finally { CAST_FOR = null; }
 }
 // what a Forge spell does, in the shape the bots' scoring understands
 function forgeSummary(d){
@@ -935,7 +975,28 @@ async function cast(p, card, fromCz, free = false){
   const d = def(card.name);
   const cost = castCost(p, card, fromCz);
   let x = 0;
+  CAST_FOR = { p, card };
+  try {
   if (!free){
+    // kicker / multikicker / buyback: optional extra costs
+    const add = (a, b) => ({ g: a.g + b.g, col: [...a.col, ...b.col], hy: [...a.hy, ...b.hy], x: a.x });
+    card.kicked = 0;
+    for (const kc of d.rules.kicker || []){
+      const k = parseCost(forgeCostToStr(kc)); if (!k || k.x) continue;
+      const tot = add(cost, k); if (!planPayment(p, tot, (cost.x ? 0 : 0) - (p.floating || 0))) continue;
+      if (ai(p) || await askYes(p, `Kick ${d.name} for ${kc}?`)){ Object.assign(cost, tot); card.kicked++; }
+    }
+    if (d.rules.multikicker){
+      const k = parseCost(forgeCostToStr(d.rules.multikicker)); let n = 0, t = cost;
+      while (k && n < 10 && planPayment(p, add(t, k), -(p.floating || 0))){ t = add(t, k); n++; }
+      const pick = n ? (ai(p) ? n : await askNumber(`${d.name}: multikicker ${d.rules.multikicker} — how many times?`, 0, n, n)) : 0;
+      for (let i = 0; i < pick; i++) Object.assign(cost, add(cost, k)); card.kicked += pick;
+    }
+    if (d.rules.buyback && !card.after){
+      const k = parseCost(forgeCostToStr(d.rules.buyback));
+      if (k && planPayment(p, add(cost, k), -(p.floating || 0)) && (ai(p) ? poolSize(p) >= 6 : await askYes(p, `Pay buyback ${d.rules.buyback} to return ${d.name} to your hand?`))){ Object.assign(cost, add(cost, k)); card.after = 'hand'; }
+    }
+    if (card.kicked) log(`${p.name} kicks ${d.name}${card.kicked > 1 ? ' ×' + card.kicked : ''}`, p.i);
     if (cost.x){
       const base = planPayment(p, cost, 0); if (!base) return false;
       const spare = poolSize(p) - (base.reduce((a, s) => a + s.n, 0));
@@ -945,9 +1006,10 @@ async function cast(p, card, fromCz, free = false){
     if (!plan) return false;
     pay(p, plan); p.floating = 0;
   }
+  } finally { CAST_FOR = null; }
   if (fromCz){ p.cz = p.cz.filter(c => c !== card); p.casts[card.name] = (p.casts[card.name] || 0) + 1; }
-  else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); else { const j = p.ex.indexOf(card); if (j >= 0){ p.ex.splice(j, 1); delete card.onAdventure; } } }
-  log(`${p.name} casts ${d.name}${fromCz ? ' from the command zone' : free ? ' for free' : ''}`, p.i);
+  else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); else { const j = p.ex.indexOf(card); if (j >= 0){ p.ex.splice(j, 1); delete card.onAdventure; } else { const g = p.gy.indexOf(card); if (g >= 0) p.gy.splice(g, 1); } } }
+  log(`${p.name} casts ${d.name}${fromCz ? ' from the command zone' : typeof free === 'string' ? ` (${free})` : free ? ' for free' : ''}`, p.i);
   await uiTick();
   for (const m of p.bf) queueTriggers(p, m, 'castSpell', card);
   for (const q of opps(p)) for (const m of q.bf) queueTriggers(q, m, 'oppCast', card);
@@ -955,13 +1017,23 @@ async function cast(p, card, fromCz, free = false){
   card.x = x; card.caster = p.i;
   (G.stack ||= []).push(card);
   event('cast', { card, player: p });
+  // storm: a copy for each spell cast before it this turn
+  if (d.rules.storm){ const n = Math.max(0, (G.castThisTurn || 1) - 1); if (n) log(`⛈️ Storm ×${n}`, p.i); for (let i = 0; i < n; i++) await E.copySpell(p, card); }
+  // cascade: exile until a cheaper nonland card, cast it free
+  for (let k = 0; k < (d.rules.cascade || 0); k++){
+    const exiled = []; let hit = null;
+    while (p.lib.length){ const c = p.lib.shift(); const cd = def(c.name); if (!cd.land && (cd.mv || 0) < (d.mv || 0)){ hit = c; break; } exiled.push(c); }
+    log(`🌊 ${p.name} cascades${hit ? ` into ${nm(hit.name)}` : ' (nothing found)'}`, p.i);
+    if (hit){ p.ex.push(hit); if (ai(p) || await askYes(p, `Cascade: cast ${nm(hit.name)} for free?`)) await cast(p, hit, false, 'cascade'); else exiled.push(p.ex.splice(p.ex.indexOf(hit), 1)[0]); }
+    p.lib.push(...RNG.shuffle(exiled));
+  }
   if (!d.creature) for (const m of p.bf) if (has(m, 'prowess')) m.eot.push({ p: 1, tg: 1, kw: [] });
   // "whenever you cast…" triggers resolve before the spell does
   await runTriggers();
   const gone = () => G.players.some(q => [q.hand, q.gy, q.ex, q.lib, q.cz].some(z => z.includes(card)));
   if (gone()){ G.stack = G.stack.filter(c => c !== card); log(`${d.name} left the stack`, p.i); return true; }
   // others may counter it
-  if (await offerCounter(p, card)){ G.stack = G.stack.filter(c => c !== card); if (fromCz) p.cz.push(card); else if (!d.token) toGy(p, card); await runTriggers(); return true; }
+  if (await offerCounter(p, card)){ G.stack = G.stack.filter(c => c !== card); if (fromCz) p.cz.push(card); else if (card.after === 'exile'){ delete card.after; p.ex.push(card); } else if (!d.token){ delete card.after; toGy(p, card); } await runTriggers(); return true; }
   G.stack = G.stack.filter(c => c !== card);
   if (!d.forge && (!d.permanent || d.rules.unknown.some(l => /^(when(ever)? ~ enters|as ~ enters|~ enters|when you cast)/i.test(l)))) await askUnknown(p, d, 'cast');
   if (d.forge && !d.permanent && d.rules.unknown.length) await askUnknown(p, d, 'cast');
@@ -985,7 +1057,9 @@ async function cast(p, card, fromCz, free = false){
     if (d.rules.spellSA) await FR.run(d.rules.spellSA, { C: d.forge, src: card, p, x, remembered: [], chosen: {} });
     if (!G.players.some(q => [q.hand, q.ex, q.lib, q.gy].some(z => z.includes(card)))){
       const kind = card.name.includes('§1') ? altKind(card.name) : null;
-      if (kind === 'Adventure'){ card.name = card.name.split('§')[0]; card.onAdventure = true; p.ex.push(card); log(`${nm(card.name)} goes on an adventure`, p.i); }
+      if (card.after === 'exile'){ delete card.after; card.name = card.name.split('§')[0]; p.ex.push(card); }
+      else if (card.after === 'hand'){ delete card.after; card.name = card.name.split('§')[0]; p.hand.push(card); log(`${nm(card.name)} returns to ${p.name}'s hand (buyback)`, p.i); }
+      else if (kind === 'Adventure'){ card.name = card.name.split('§')[0]; card.onAdventure = true; p.ex.push(card); log(`${nm(card.name)} goes on an adventure`, p.i); }
       else if (kind === 'Omen'){ card.name = card.name.split('§')[0]; p.lib.push(card); shuffle(p.lib); log(`${nm(card.name)} is shuffled into ${p.name}'s library`, p.i); }
       else toGy(p, card);
     }
@@ -1078,6 +1152,12 @@ function canBlock(b, a){
   if (b.tapped || !isCreature(b) || sb.kw.has('pacified') || sb.kw.has('cantblock')) return false;
   if (sa.kw.has('unblockable')) return false;
   if (isBearer(a) && (ctrlOf(a).ring.level >= 1) && sb.p > sa.p) return false;   // the Ring: can't be blocked by greater power
+  const ra = def(a.name).rules, rb = def(b.name).rules;
+  if (ra.shadow && !rb.shadow) return false;
+  if (rb.shadow && !ra.shadow) return false;
+  if (ra.horsemanship && !rb.horsemanship) return false;
+  if (ra.skulk && sb.p > sa.p) return false;
+  if (ra.landwalk){ const lw = ra.landwalk, basics = ['Plains','Island','Swamp','Mountain','Forest','Desert']; if (ctrlOf(b).bf.some(l => def(l.name).land && (basics.includes(lw) ? (def(l.name).sub || []).includes(lw) : FR.valid(lw.includes('.') ? lw : 'Land.' + lw, l, { p: ctrlOf(b), remembered: [] })))) return false; }
   if (a.mustBeBlockedBy && a.mustBeBlockedBy.turn === G.turn) {}
   if (sa.kw.has('flying') && !sb.kw.has('flying') && !sb.kw.has('reach')) return false;
   if ((sa.kw.has('fear') || sa.kw.has('intimidate')) && !def(b.name).artifact && !def(b.name).ci.includes('B') && !(sa.kw.has('intimidate') && def(b.name).ci.some(c => def(a.name).ci.includes(c)))) return false;
@@ -1094,6 +1174,8 @@ async function combat(p, attackers){
   attackers.forEach(a => (byDef[a.to] ||= []).push(a.m));
   log(`⚔️ ${p.name} attacks: ` + Object.entries(byDef).map(([to, ms]) => `${ms.map(m => def(m.name).name).join(', ')} → ${P(+to).name}`).join('; '), p.i);
   for (const a of attackers){ queueTriggers(p, a.m, 'attack'); event('attack', { card: a.m, player: p, defender: P(a.to) }); }
+  // exalted: a creature attacking alone gets +1/+1 for each exalted instance
+  if (attackers.length === 1){ const n = p.bf.reduce((s, o) => s + (def(o.name).rules.exalted || 0), 0); if (n){ attackers[0].m.eot.push({ p: n, tg: n, kw: [] }); log(`Exalted +${n}/+${n}`, p.i); } }
   for (const a of attackers) if (isBearer(a.m) && p.ring.level >= 2){ draw(p, 1); const c = ai(p) ? p.hand.slice().sort((x, y) => discardValue(p, x) - discardValue(p, y))[0] : await askCard(p, p.hand, 'The Ring: discard a card', false); if (c){ p.hand.splice(p.hand.indexOf(c), 1); toGy(p, c); event('discard', { card: c, player: p }); } }
   event('attackers', { player: p, attackers: attackers.map(a => a.m), defender: P(attackers[0].to) });
   for (const m of p.bf) queueTriggers(p, m, 'teamAttack');
@@ -1115,6 +1197,12 @@ async function combat(p, attackers){
   }
   for (const [au, bl] of blocks) if (bl.length) log(`🛡️ ${bl.map(b => def(b.name).name).join(' + ')} block${bl.length === 1 ? 's' : ''} ${def(findPerm(au)?.name || '').name}`, bl[0].ctrl);
   for (const [au, bl] of blocks) for (const b of bl){ queueTriggers(ctrlOf(b), b, 'block'); b.blocking = au; event('block', { card: b }); }
+  // flanking and bushido
+  for (const [au, bl] of blocks){ const a = findPerm(au); if (!a || !bl.length) continue; const ra = def(a.name).rules;
+    if (ra.flanking) for (const b of bl) if (!def(b.name).rules.flanking){ b.eot.push({ p: -1, tg: -1, kw: [] }); }
+    if (ra.bushido) a.eot.push({ p: ra.bushido, tg: ra.bushido, kw: [] });
+    for (const b of bl){ const rb = def(b.name).rules; if (rb.bushido) b.eot.push({ p: rb.bushido, tg: rb.bushido, kw: [] }); } }
+  checkState();
   for (const a of attackers){ const bl = blocks.get(a.m.uid) || []; if (bl.length) a.m.wasBlocked = true; event(bl.length ? 'blocked' : 'unblocked', { card: a.m, player: p }); for (const b of bl) event('blockedBy', { card: a.m, blocker: b, player: p }); }
   await runTriggers();
   // damage: first strike step then regular
@@ -1534,6 +1622,23 @@ async function castMutate(p, card, target, over){
   await runTriggers();
   return true;
 }
+// casting from the graveyard: flashback, escape, jump-start, retrace
+function gyCasts(c){
+  const d = def(c.name), r = d.rules, out = [], mana = (d.forge?.cost || '').replace(/no cost/, '').trim();
+  if (r.flashback) out.push({ label: 'flashback', cost: r.flashback, after: 'exile' });
+  if (r.escape) out.push({ label: 'escape', cost: r.escape, after: d.permanent ? null : 'exile' });
+  if (r.jumpstart) out.push({ label: 'jump-start', cost: (mana + ' Discard<1/Card>').trim(), after: 'exile' });
+  if (r.retrace) out.push({ label: 'retrace', cost: (mana + ' Discard<1/Land>').trim(), after: null });
+  return out;
+}
+async function castFromGy(p, c, alt){
+  const cost = parseForgeCost(alt.cost); if (!cost) return false;
+  if (!p.gy.includes(c)) return false;
+  const paid = await payAbility(p, c, cost, 'Graveyard'); if (!paid) return false;
+  if (alt.after) c.after = alt.after;
+  return cast(p, c, false, alt.label);
+}
+const canGyCast = (p, c, alt) => { const k = parseForgeCost(alt.cost); if (!k) return false; if (k.discardValid && !p.hand.some(o => FR.valid(k.discardValid.valid, o, { p, remembered: [] }))) return false; if (k.exileGy && p.gy.filter(o => o !== c && FR.valid(k.exileGy.valid, o, { p, remembered: [] })).length < k.exileGy.n) return false; return !!planPayment(p, { g: k.mana || 0, col: k.colors || [], hy: k.hy || [], x: 0 }, -(p.floating || 0)); };
 // abilities used from your hand or graveyard (channel, scavenge, and so on)
 async function useZoneAbility(p, card, a){
   const d = def(card.name);
@@ -1594,6 +1699,8 @@ async function botAbilities(p){
       if (await useAbility(p, m, a)) break;
     }
   }
+  // flashback / escape / jump-start / retrace
+  for (const c of p.gy.slice()) for (const alt of gyCasts(c)){ const d0 = def(c.name); if (d0.instant && !d0.flash) {} if (cardScore(p, c) > 2 && canGyCast(p, c, alt)){ await castFromGy(p, c, alt); break; } }
   // graveyard abilities (scavenge, unearth-style) in the second main phase
   if (G.phase === 'main2') for (const c of p.gy.slice()) for (const a of zoneActs(c, 'Graveyard')){
     const kinds = actKinds(def(c.name), a);
@@ -1869,6 +1976,14 @@ const E = {
   venture, takeInitiative, ringTempts, isBearer, phaseOut, setDayNight, turnFaceUp, faceDownKey,
   askNumber: (t, a, b, v) => askNumber(t, a, b, v),
   chooseModes: (p, name, labels, n) => chooseModes(p, name, labels, n),
+  payWard: async (q, w, o) => {
+    const c = parseForgeCost(/^\d+$/.test(String(w)) ? String(w) : String(w)); if (!c) return false;
+    const can = (!c.life || q.life > c.life) && planPayment(q, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0) && (!c.discard || q.hand.length);
+    if (!can) return false;
+    const yes = ai(q) ? true : await askYes(q, `${nm(o.name)} has ward (${w}). Pay it? (If not, your spell or ability is countered.)`);
+    if (!yes) return false;
+    return !!(await payAbility(q, o, c));
+  },
   payUnless: async (q, cost, ctx) => {
     const n = parseInt(cost) || 0, plan = planPayment(q, { g: n, col: [], hy: [], x: 0 }, 0);
     if (!plan) return false;
@@ -2565,9 +2680,12 @@ function gySheet(){
   const me = you();
   const rows = me.gy.map((c, i) => ({ c, i, acts: zoneActs(c, 'Graveyard') }));
   DS.sheet(`<h2>Your graveyard (${me.gy.length})</h2>
+    ${me.gy.map((c, i) => gyCasts(c).map((g, k) => `<button data-gc="${i}" data-k="${k}" style="width:100%;text-align:left;margin-bottom:6px">Cast ${esc(def(c.name).name)} — ${esc(g.label)} (${esc(g.cost)})</button>`).join('')).join('')}
     ${rows.filter(r => r.acts.length).map(r => r.acts.map((a, k) => `<button data-g="${r.i}" data-k="${k}" style="width:100%;text-align:left;margin-bottom:6px">${esc(def(r.c.name).name)}: ${esc(a.text.slice(0, 80))}</button>`).join('')).join('')}
     <div class="cards">${me.gy.map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('') || '<span class="small dim">Empty</span>'}</div>`);
   $('sheetBody').onclick = async e => {
+    const gc = e.target.closest('[data-gc]');
+    if (gc){ const c = me.gy[+gc.dataset.gc], alt = gyCasts(c)[+gc.dataset.k]; const d0 = def(c.name); if (!(myMain() || (UI.wait?.type === 'instant' && d0.flash))) return DS.toast('Not right now'); DS.closeSheet(); if (!(await castFromGy(me, c, alt))) DS.toast("Can't pay that cost right now"); draw_(); return; }
     const b = e.target.closest('[data-g]'); if (!b) return;
     const c = me.gy[+b.dataset.g], a = zoneActs(c, 'Graveyard')[+b.dataset.k];
     if (!myMain() && !(UI.wait?.type === 'instant')) return DS.toast('Use it on your turn');
@@ -2656,5 +2774,5 @@ function diceTool(back, embed){
 }
 
 // public for testing
-window.Play = { get G(){ return G; }, _: { unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
+window.Play = { get G(){ return G; }, _: { unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, gyCasts, castFromGy, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
 })();
