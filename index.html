@@ -113,7 +113,7 @@ section.view.on{display:block}
       <video id="video" playsinline muted autoplay></video>
       <div id="overlay">
         <div id="cardOutline"></div>
-        <div id="nameBox"><span>Line up the card name here</span></div>
+        <div id="nameBox"><span>Name here · whole card in outline</span></div>
       </div>
       <div id="camIdle">
         <p><b>Point your camera at a card</b><br><span class="dim small">Fit the name bar inside the gold box. Good light and a flat card work best.</span></p>
@@ -134,19 +134,16 @@ section.view.on{display:block}
     <div id="found">
       <img id="fImg" alt="">
       <div class="info">
-        <div class="nm" id="fName">Nothing scanned yet</div>
-        <div class="small dim" id="fMeta">Scanned cards show up here.</div>
-        <div class="row" style="margin-top:10px">
-          <button class="pri sm" id="fAdd" disabled>Add</button>
-          <button class="sm" id="fUndo" disabled>Undo</button>
-        </div>
-        <div class="alts" id="fAlts"></div>
+        <div class="small dim">Last added</div>
+        <div class="nm" id="fName">Nothing yet</div>
+        <div class="small dim" id="fMeta">Scanned cards show up here after you add them.</div>
+        <div class="row" style="margin-top:10px"><button class="sm" id="fUndo" disabled>Undo</button></div>
       </div>
     </div>
   </div>
 
   <div class="card">
-    <label class="toggle"><input type="checkbox" id="autoAdd" checked> <span><b>Auto-add</b> <span class="dim small">— adds a card as soon as it's read. Turn off to tap Add yourself.</span></span></label>
+    <label class="toggle"><input type="checkbox" id="autoAdd"> <span><b>Auto-add</b> <span class="dim small">— skips the confirm screen, but only when it's sure of both the card and the version. Auto-added cards are counted as non-foil.</span></span></label>
     <label class="toggle"><input type="checkbox" id="beep" checked> <span>Beep when a card is read</span></label>
     <div style="margin-top:8px" class="search-wrap">
       <input type="search" id="scanSearch" placeholder="Type a card name instead…" autocomplete="off">
@@ -273,6 +270,7 @@ section.view.on{display:block}
     </div>
     <div class="row" style="margin-top:8px">
       <button class="sm grow" id="dScan">Scan cards into this deck</button>
+      <button class="sm grow" id="dLands">Add lands</button>
       <button class="sm grow pri" id="dExport">Export</button>
     </div>
   </div>
@@ -282,6 +280,11 @@ section.view.on{display:block}
     <div class="small dim" id="dColors" style="margin-top:10px"></div>
   </div>
   <div class="card"><div id="dCards"></div></div>
+  <div class="card">
+    <h2>Tokens</h2>
+    <p class="small dim" style="margin:-4px 0 8px">Tokens and emblems your cards can make.</p>
+    <div id="dTokens" class="list"></div>
+  </div>
 </section>
 </div>
 
@@ -303,12 +306,58 @@ section.view.on{display:block}
 .bigCard{width:min(300px,78vw);display:block;margin:0 auto 12px;border-radius:14px;aspect-ratio:63/88;object-fit:cover;background:var(--panel2)}
 .oracle{white-space:pre-wrap;font-size:14px;background:var(--panel2);border-radius:12px;padding:10px 12px;margin:8px 0}
 .seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.vpGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+.vp{display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:5px;background:var(--panel2);border:2px solid transparent;border-radius:10px;text-align:left}
+.vp.on{border-color:var(--accent)}
+.vp img{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:6px;background:var(--bg)}
+.vp span{font-size:12px;font-weight:700}
+.vp small{font-size:11px;color:var(--dim);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#vpBar{position:sticky;bottom:calc(-18px - var(--safe-b));background:var(--panel);padding:10px 0 4px;margin-top:10px;border-top:1px solid var(--line)}
+.vtag{font-size:11px;padding:1px 6px;border-radius:6px;background:var(--panel2);color:var(--dim);margin-left:4px;vertical-align:1px;white-space:nowrap}
+.vtag.f{background:linear-gradient(90deg,#f7c7ff55,#9ee7ff55,#fff3a055);color:var(--ink)}
+.vrow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 #toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 80px);transform:translateX(-50%) translateY(20px);opacity:0;z-index:40;background:#fff;color:#14121f;font-weight:600;padding:10px 16px;border-radius:12px;transition:all .2s;pointer-events:none;max-width:90vw;text-align:center}
 #toast.on{opacity:1;transform:translateX(-50%)}
 </style>
 <div id="sheetBg"></div>
 <div id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetBody"></div></div>
 <div id="toast"></div>
+
+<style>
+#confirm{position:fixed;left:0;right:0;bottom:0;z-index:33;max-width:820px;margin:0 auto;background:var(--panel);border-top:2px solid var(--accent);border-radius:20px 20px 0 0;padding:14px 14px calc(var(--safe-b) + 14px);box-shadow:0 -12px 40px rgba(0,0,0,.6);max-height:80vh;overflow:auto}
+.cf-top{display:flex;gap:12px}
+#cfImg{width:128px;aspect-ratio:63/88;border-radius:8px;object-fit:cover;background:var(--panel2);flex:none}
+.cf-info{flex:1;display:flex;flex-direction:column;gap:4px}
+#cfName{font-size:18px;font-weight:700;line-height:1.2}
+#cfState{font-size:13px;font-weight:600;padding:4px 8px;border-radius:8px;align-self:flex-start}
+#cfState.ok{background:rgba(95,211,154,.15);color:var(--good)}
+#cfState.ask{background:rgba(255,176,87,.15);color:var(--warn)}
+#cfState.wait{background:var(--panel2);color:var(--dim)}
+.cf-cycle{display:flex;align-items:center;gap:6px;margin-top:auto}
+.cf-cycle button{width:48px;font-size:22px;padding:0}
+#cfPos{flex:1;text-align:center;font-size:13px;color:var(--dim)}
+#cfAlts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.qty.big button{width:44px;min-height:44px}
+</style>
+<div id="confirm" class="hide" role="dialog" aria-label="Confirm scanned card">
+  <div class="cf-top">
+    <img id="cfImg" alt="">
+    <div class="cf-info">
+      <div id="cfName"></div>
+      <div id="cfSet" class="small dim"></div>
+      <div id="cfState" class="wait"></div>
+      <div class="cf-cycle"><button id="cfPrev" aria-label="Previous version">‹</button><span id="cfPos"></span><button id="cfNext" aria-label="Next version">›</button></div>
+      <button class="sm ghost" id="cfAll">See all versions</button>
+    </div>
+  </div>
+  <div class="chips" id="cfFin" style="margin-top:10px"></div>
+  <div id="cfAlts"></div>
+  <div class="row" style="margin-top:12px">
+    <div class="qty big"><button id="cfMinus" aria-label="Fewer">−</button><output id="cfQty">1</output><button id="cfPlus" aria-label="More">+</button></div>
+    <button class="ghost" id="cfSkip">Skip</button>
+    <button class="pri grow" id="cfAdd">Add</button>
+  </div>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
@@ -329,8 +378,9 @@ const store = {
   get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { toast('Storage is full or blocked — make a backup!'); return false; } }
 };
-let S = store.get('ds_state', null) || { coll:{}, decks:[], target:'coll', autoAdd:true, beep:true };
-S.coll ||= {}; S.decks ||= [];
+let S = store.get('ds_state', null) || { coll:{}, vers:{}, decks:[], target:'coll', autoAdd:false, beep:true, v:2 };
+S.coll ||= {}; S.decks ||= []; S.vers ||= {};
+if (S.v !== 2){ S.autoAdd = false; S.v = 2; }   // confirm screen is the default now
 const save = () => store.set('ds_state', S);
 let CARDS = store.get('ds_cards', {});      // name -> trimmed card info
 const saveCards = () => store.set('ds_cards', CARDS);
@@ -423,6 +473,7 @@ function trim(c){
     ci: c.color_identity || [], legal: c.legalities?.commander || 'legal',
     img: img.normal || '', sm: img.small || '', art: img.art_crop || '',
     uri: c.scryfall_uri || '',
+    tk: (c.all_parts || []).filter(x => x.component === 'token' || /emblem/i.test(x.type_line || '')).filter(x => x.name !== c.name).map(x => ({ id:x.id, name:x.name })),
     anyNum: /any number of cards named/i.test(text),
     canCmd: (/legendary/i.test(type) && /creature/i.test(type)) || /can be your commander/i.test(text),
     partner: /partner|friends forever|doctor's companion|choose a background/i.test(kw + ' ' + text) || /background/i.test(type)
@@ -430,10 +481,10 @@ function trim(c){
 }
 let fetchQ = Promise.resolve();
 function ensureCards(names){
-  const need = [...new Set(names)].filter(n => n && !CARDS[n]);
+  const need = [...new Set(names)].filter(n => n && (!CARDS[n] || !CARDS[n].tk));   // .tk = newer card info with tokens
   if (!need.length) return Promise.resolve();
   fetchQ = fetchQ.then(async () => {
-    const todo = need.filter(n => !CARDS[n]);
+    const todo = need.filter(n => !CARDS[n] || !CARDS[n].tk);
     for (let i = 0; i < todo.length; i += 75){
       try {
         const r = await fetch(API + '/cards/collection', { method:'POST', headers:{'Content-Type':'application/json'},
@@ -494,15 +545,75 @@ function hookSearch(inputId, boxId, onPick){
 }
 
 /* =====================================================================
+   VERSIONS (printings) — every printing of a card, from Scryfall
+   ===================================================================== */
+let PR = store.get('ds_prints', {});          // name -> [printing]
+function savePR(){
+  try { localStorage.setItem('ds_prints', JSON.stringify(PR)); }
+  catch {   // too big: keep only cards you actually have
+    const keep = new Set([...Object.keys(S.coll), ...S.decks.flatMap(d => [...d.cmd, ...Object.keys(d.cards)])]);
+    for (const k of Object.keys(PR)) if (!keep.has(k)) delete PR[k];
+    try { localStorage.setItem('ds_prints', JSON.stringify(PR)); } catch {}
+  }
+}
+function trimPrint(c){
+  const f = c.card_faces?.[0] || {}, im = c.image_uris || f.image_uris || {};
+  return { id:c.id, set:c.set, sn:c.set_name, cn:c.collector_number, fin:c.finishes?.length ? c.finishes : ['nonfoil'],
+    img:im.normal || '', sm:im.small || '', art:im.art_crop || '', ill:c.illustration_id || f.illustration_id || c.id, rel:c.released_at || '' };
+}
+const prLoading = {};
+function printings(name){
+  if (PR[name]) return Promise.resolve(PR[name]);
+  return prLoading[name] ||= (async () => {
+    const out = [];
+    let url = API + '/cards/search?' + new URLSearchParams({ q:`!"${name}"`, unique:'prints', order:'released', dir:'desc', include_extras:'true', include_variations:'true' });
+    try {
+      while (url){
+        const r = await fetch(url); if (!r.ok) break;
+        const j = await r.json();
+        for (const c of j.data || []) out.push(trimPrint(c));
+        url = j.has_more ? j.next_page : null;
+        if (url) await sleep(110);
+      }
+    } catch (e){ console.warn('printings failed', e); }
+    if (out.length){ PR[name] = out; savePR(); }
+    delete prLoading[name];
+    return out;
+  })();
+}
+const FIN = { nonfoil:'Non-foil', foil:'Foil', etched:'Etched' };
+const vkey = v => `${v.set}|${v.cn}|${v.fin}`;
+const vparse = k => { const [set, cn, fin] = k.split('|'); return { set, cn, fin }; };
+const vlabel = v => `${String(v.set).toUpperCase()} #${v.cn}${v.fin && v.fin !== 'nonfoil' ? ' · ' + (FIN[v.fin] || v.fin) : ''}`;
+const findPrint = (name, v) => (PR[name] || []).find(p => p.set === v.set && p.cn === v.cn);
+const sumV = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+
+/* =====================================================================
    ADDING CARDS
    ===================================================================== */
 const deckById = id => S.decks.find(d => d.id === id);
-function addTo(target, name, n = 1){
-  if (target === 'coll'){ S.coll[name] = (S.coll[name] || 0) + n; if (S.coll[name] <= 0) delete S.coll[name]; }
-  else {
+// ver = { set, cn, fin } or null when the version isn't known
+function addTo(target, name, n = 1, ver = null){
+  if (target === 'coll'){
+    S.coll[name] = (S.coll[name] || 0) + n;
+    const vs = (S.vers[name] ||= {});
+    if (ver){ const k = vkey(ver); vs[k] = (vs[k] || 0) + n; if (vs[k] <= 0) delete vs[k]; }
+    if (S.coll[name] <= 0){ delete S.coll[name]; delete S.vers[name]; }
+    else {
+      // removing without a version takes "version not set" copies first
+      let over = sumV(vs) - S.coll[name];
+      for (const k of Object.keys(vs).reverse()){ if (over <= 0) break; const t = Math.min(over, vs[k]); vs[k] -= t; over -= t; if (!vs[k]) delete vs[k]; }
+      if (!Object.keys(vs).length) delete S.vers[name];
+    }
+  } else {
     const d = deckById(target); if (!d) return;
-    if (d.cmd.includes(name) && n < 0){ d.cmd = d.cmd.filter(x => x !== name); }
-    else { d.cards[name] = (d.cards[name] || 0) + n; if (d.cards[name] <= 0) delete d.cards[name]; }
+    d.ver ||= {};
+    if (d.cmd.includes(name) && n < 0){ d.cmd = d.cmd.filter(x => x !== name); delete d.ver[name]; }
+    else {
+      d.cards[name] = (d.cards[name] || 0) + n;
+      if (d.cards[name] <= 0){ delete d.cards[name]; delete d.ver[name]; }
+      else if (ver && n > 0) d.ver[name] = ver;
+    }
   }
   save(); ensureCards([name]).then(render); render();
 }
@@ -511,46 +622,53 @@ const targetName = t => t === 'coll' ? 'Collection' : (deckById(t)?.name || 'dec
 /* =====================================================================
    SCANNER
    ===================================================================== */
-let stream = null, worker = null, workerReady = null, loopOn = false, busy = false;
-let audio = null, lastRead = { name:null, n:0 }, lastAdded = { name:null, seen:0 }, found = null, history = [];
+let stream = null, workerReady = null, worker2Ready = null, loopOn = false, busy = false, paused = false;
+let audio = null, lastRead = { name:null, n:0 }, lastAdded = { name:null, seen:0 }, history = [];
 
 function renderTarget(){
   const sel = $('target');
   if (S.target !== 'coll' && !deckById(S.target)) S.target = 'coll';
   sel.innerHTML = `<option value="coll">My collection</option>` + S.decks.map(d => `<option value="${esc(d.id)}">Deck: ${esc(d.name)}</option>`).join('');
   sel.value = S.target;
-  $('autoAdd').checked = S.autoAdd !== false; $('beep').checked = S.beep !== false;
+  $('autoAdd').checked = !!S.autoAdd; $('beep').checked = S.beep !== false;
 }
 $('target').onchange = e => { S.target = e.target.value; save(); };
 $('autoAdd').onchange = e => { S.autoAdd = e.target.checked; save(); };
 $('beep').onchange = e => { S.beep = e.target.checked; save(); };
 
+// Reader 1: card names (one line of letters)
 function getWorker(){
   if (workerReady) return workerReady;
   workerReady = (async () => {
     if (!window.Tesseract) throw new Error('The text reader did not load. Check your internet connection.');
-    worker = await Tesseract.createWorker('eng', 1, window.TESS_OPTS || {});
-    await worker.setParameters({
-      tessedit_pageseg_mode: '7',   // one line of text
-      tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ,'-",
-      preserve_interword_spaces: '1'
-    });
-    return worker;
+    const w = await Tesseract.createWorker('eng', 1, window.TESS_OPTS || {});
+    await w.setParameters({ tessedit_pageseg_mode:'7', tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ,'-", preserve_interword_spaces:'1' });
+    return w;
   })();
   workerReady.catch(() => { workerReady = null; });
   return workerReady;
 }
+// Reader 2: the collector line in the bottom-left corner (set code + number)
+function getWorker2(){
+  if (worker2Ready) return worker2Ready;
+  worker2Ready = (async () => {
+    const w = await Tesseract.createWorker('eng', 1, window.TESS_OPTS || {});
+    await w.setParameters({ tessedit_pageseg_mode:'6', tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/ ' });
+    return w;
+  })();
+  worker2Ready.catch(() => { worker2Ready = null; });
+  return worker2Ready;
+}
 
-// Place the gold name box and the card outline over the camera view
+// Where the card outline and the gold name box sit on screen
 function layoutGuide(){
   const cam = $('cam'), W = cam.clientWidth, H = cam.clientHeight;
   const cw = Math.min(W * .86, H * .9 * 63 / 88), ch = cw * 88 / 63;
   const cx = (W - cw) / 2, cy = (H - ch) / 2;
   Object.assign($('cardOutline').style, { left:cx+'px', top:cy+'px', width:cw+'px', height:ch+'px' });
-  // name bar sits about 4%–11% down a real card
   const nb = { x: cx + cw * .04, y: cy + ch * .035, w: cw * .92, h: ch * .085 };
   Object.assign($('nameBox').style, { left:nb.x+'px', top:nb.y+'px', width:nb.w+'px', height:nb.h+'px' });
-  return nb;
+  return { name: nb, card: { x:cx, y:cy, w:cw, h:ch } };
 }
 addEventListener('resize', () => { if (stream) layoutGuide(); });
 
@@ -570,7 +688,7 @@ async function startCam(){
   try { if (caps.focusMode?.includes('continuous')) await track.applyConstraints({ advanced:[{ focusMode:'continuous' }] }); } catch {}
   layoutGuide();
   setStatus('Loading the text reader…');
-  try { await getWorker(); } catch (e){ setStatus(e.message); return; }
+  try { await getWorker(); getWorker2().catch(() => {}); } catch (e){ setStatus(e.message); return; }
   setStatus('Looking for a card name…');
   loopOn = true; scanLoop();
 }
@@ -588,41 +706,51 @@ $('torchBtn').onclick = async () => { try { torch = !torch; await stream.getVide
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
 const setStatus = s => { $('status').textContent = s; };
 
-// Cut the name bar out of a frame and clean it up for reading
-function cropName(src, sw, sh, box, dispW, dispH, keepW = .80){
-  // map on-screen box -> source pixels (video uses object-fit: cover)
+// on-screen box -> source pixels (the video uses object-fit: cover)
+function toSrc(box, sw, sh, dispW, dispH){
   const sc = Math.max(dispW / sw, dispH / sh), ox = (dispW - sw * sc) / 2, oy = (dispH - sh * sc) / 2;
-  let x = (box.x - ox) / sc, y = (box.y - oy) / sc, w = box.w / sc, h = box.h / sc;
-  w *= keepW;                     // skip the mana symbols on the right
-  const outW = 900, outH = Math.round(outW * h / w);
+  return { x:(box.x - ox) / sc, y:(box.y - oy) / sc, w:box.w / sc, h:box.h / sc };
+}
+// Cut a box out of an image, scale it up, and turn it black-on-white for reading
+function cropClean(src, r, outW = 900){
+  const outH = Math.max(8, Math.round(outW * r.h / r.w));
   const c = document.createElement('canvas'); c.width = outW; c.height = outH;
   const g = c.getContext('2d', { willReadFrequently:true });
   g.imageSmoothingQuality = 'high';
-  g.drawImage(src, x, y, w, h, 0, 0, outW, outH);
+  g.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, outW, outH);
   const im = g.getImageData(0, 0, outW, outH), d = im.data, n = outW * outH;
-  const gray = new Uint8Array(n); let sum = 0;
-  for (let i = 0; i < n; i++){ const v = (d[i*4] * .299 + d[i*4+1] * .587 + d[i*4+2] * .114) | 0; gray[i] = v; sum += v; }
-  // Otsu threshold
+  const gray = new Uint8Array(n);
+  for (let i = 0; i < n; i++) gray[i] = (d[i*4] * .299 + d[i*4+1] * .587 + d[i*4+2] * .114) | 0;
   const hist = new Array(256).fill(0); for (let i = 0; i < n; i++) hist[gray[i]]++;
   let sB = 0, wB = 0, best = 0, thr = 128, sAll = 0; for (let t = 0; t < 256; t++) sAll += t * hist[t];
   for (let t = 0; t < 256; t++){ wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break; sB += t * hist[t];
     const mB = sB / wB, mF = (sAll - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best){ best = v; thr = t; } }
-  // text is the minority: if most pixels are dark, the text is light, so flip
   let dark = 0; for (let i = 0; i < n; i++) if (gray[i] < thr) dark++;
-  const invert = dark > n / 2;
+  const invert = dark > n / 2;   // light text on a dark bar: flip it
   for (let i = 0; i < n; i++){ let v = gray[i] < thr ? 0 : 255; if (invert) v = 255 - v; d[i*4] = d[i*4+1] = d[i*4+2] = v; d[i*4+3] = 255; }
   g.putImageData(im, 0, 0);
   return c;
 }
+function cropName(src, sw, sh, box, dispW, dispH, keepW = .80){
+  const r = toSrc(box, sw, sh, dispW, dispH); r.w *= keepW;   // skip the mana symbols on the right
+  return cropClean(src, r);
+}
+// Part of the card, given in card fractions (0–1)
+const cardPart = (card, x0, y0, x1, y1) => ({ x: card.x + card.w * x0, y: card.y + card.h * y0, w: card.w * (x1 - x0), h: card.h * (y1 - y0) });
+
 const cleanText = t => String(t).replace(/[^A-Za-z ,'\-]+/g, ' ').replace(/\s+/g, ' ').trim();
 // Match OCR text, also trying it without the junk the mana symbols leave at the end ("Sol Ring oO")
 function matchText(text, n = 4){
   const a = fuzzy(text, n), cut = text.replace(/(\s+\S{1,2})+$/, '');
-  if (cut === text || cut.length < 3) return a;
-  const b = fuzzy(cut, n);
-  return (b[0]?.score || 0) > (a[0]?.score || 0) ? b : a;
+  const pick = (cut === text || cut.length < 3) ? a : ((fuzzy(cut, n)[0]?.score || 0) > (a[0]?.score || 0) ? fuzzy(cut, n) : a);
+  pick.forEach(m => m.read = (pick === a ? text : cut));
+  return pick;
 }
-
+// Is the text we read about as long as the name we matched? Stops short junk matching long names.
+function lengthOK(read, name){
+  const a = norm(read).length, b = norm(name.split(' // ')[0]).length;
+  return b > 0 && a / b >= .75 && a / b <= 1.3;
+}
 async function readCanvas(canvas){
   const w = await getWorker();
   const { data } = await w.recognize(canvas);
@@ -630,42 +758,139 @@ async function readCanvas(canvas){
   return { text, matches: text.length >= 3 ? matchText(text, 4) : [] };
 }
 
+/* ---------- Working out the version ---------- */
+// A tiny colour fingerprint of a picture, so two pictures of the same art come out close
+function sig(src, x, y, w, h){
+  const a = document.createElement('canvas'); a.width = 96; a.height = 72;
+  const ga = a.getContext('2d'); ga.imageSmoothingQuality = 'high'; ga.drawImage(src, x, y, w, h, 0, 0, 96, 72);
+  const b = document.createElement('canvas'); b.width = 12; b.height = 9;
+  const gb = b.getContext('2d', { willReadFrequently:true }); gb.imageSmoothingQuality = 'high'; gb.drawImage(a, 0, 0, 12, 9);
+  const d = gb.getImageData(0, 0, 12, 9).data, v = [];
+  for (let ch = 0; ch < 3; ch++){
+    const px = []; for (let i = 0; i < 108; i++) px.push(d[i*4 + ch]);
+    const m = px.reduce((s, x) => s + x, 0) / 108, sd = Math.sqrt(px.reduce((s, x) => s + (x - m) ** 2, 0) / 108) || 1;
+    for (const x of px) v.push((x - m) / sd);
+  }
+  return v;
+}
+const sdist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return s / a.length; };
+const ARTSIG = {};
+function artSig(url){
+  return ARTSIG[url] ||= new Promise(res => {
+    if (!url) return res(null);
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => { try { res(sig(im, 0, 0, im.naturalWidth, im.naturalHeight)); } catch { res(null); } };
+    im.onerror = () => res(null);
+    im.src = url;
+  });
+}
+const digits = s => String(s).replace(/[^0-9]/g, '').replace(/^0+/, '');
+function matchCollector(text, prints){
+  const t = String(text).toUpperCase().replace(/[^A-Z0-9\/ ]+/g, ' ');
+  const sets = new Set(prints.map(p => p.set.toUpperCase()));
+  const toks = t.split(/\s+/).filter(Boolean);
+  let set = null;
+  for (const tok of toks){
+    for (const v of [tok, tok.replace(/0/g, 'O'), tok.replace(/O/g, '0'), tok.replace(/1/g, 'I'), tok.replace(/5/g, 'S')])
+      if (v.length >= 3 && sets.has(v)){ set = v.toLowerCase(); break; }
+    if (set) break;
+  }
+  const nums = [...t.matchAll(/(?:^|[^0-9])(\d{1,4})(?=\s*\/|\s|$)/g)].map(m => digits(m[1])).filter(Boolean);
+  let pool = set ? prints.filter(p => p.set === set) : prints;
+  const byNum = nums.length ? pool.filter(p => nums.includes(digits(p.cn))) : [];
+  let exact = null, cands = [];
+  if (set && byNum.length === 1) exact = byNum[0];
+  else if (set && pool.length === 1) exact = pool[0];
+  if (byNum.length) cands = byNum; else if (set) cands = pool;
+  return { exact, cands, raw: t.trim() };
+}
+// Returns { status: 'exact' | 'art' | 'only' | 'pick', pick, cands, msg }
+async function detectVersion(name, frame, card){
+  const prints = await printings(name);
+  if (!prints.length) return { status:'pick', cands:[], msg:'Couldn\'t load versions — check your connection' };
+  if (prints.length === 1) return { status:'only', pick:prints[0], cands:prints, msg:'Only one version exists' };
+  // 1) collector line
+  let col = null;
+  if (frame && card){
+    try {
+      const w = await getWorker2();
+      const { data } = await w.recognize(cropClean(frame, cardPart(card, .03, .9, .55, .975), 1000));
+      col = matchCollector(data.text, prints);
+    } catch (e){ console.warn(e); }
+  }
+  // 2) art
+  const ills = []; const seen = new Set();
+  for (const p of (col?.cands?.length ? [...col.cands, ...prints] : prints)) if (!seen.has(p.ill)){ seen.add(p.ill); ills.push(p); }
+  let art = null, order = null;
+  if (ills.length === 1) art = ills[0].ill;
+  else if (frame && card && ills.length <= 60){
+    const fsig = sig(frame, ...Object.values(cardPart(card, .085, .115, .915, .55)));
+    const ds = (await Promise.all(ills.map(async p => { const s = await artSig(p.art); return { ill:p.ill, d: s ? sdist(fsig, s) : Infinity }; })))
+      .filter(x => isFinite(x.d)).sort((a, b) => a.d - b.d);
+    if (ds.length) order = ds.map(x => x.ill);
+    if (ds.length && ds[0].d < .9 && (ds.length === 1 || (ds[1].d - ds[0].d >= .3 && ds[0].d / ds[1].d < .7))) art = ds[0].ill;
+  }
+  const sortByArt = list => order ? [...list].sort((a, b) => order.indexOf(a.ill) - order.indexOf(b.ill)) : list;
+  // 3) combine
+  if (col?.exact){
+    if (!art || art === col.exact.ill) return { status:'exact', pick:col.exact, cands:[col.exact], msg:'Version read from the card ✓' };
+    return { status:'pick', cands:[col.exact, ...prints.filter(p => p.ill === art && p !== col.exact)], msg:'Number and art disagree — check it' };
+  }
+  if (art){
+    const same = prints.filter(p => p.ill === art);
+    const both = col?.cands?.length ? same.filter(p => col.cands.includes(p)) : [];
+    if (both.length === 1) return { status:'exact', pick:both[0], cands:both, msg:'Version read from the card ✓' };
+    if (same.length === 1) return { status:'art', pick:same[0], cands:same, msg:'Version matched by art ✓' };
+    return { status:'pick', cands:same, msg:`Same art in ${same.length} printings — pick yours` };
+  }
+  if (col?.cands?.length) return { status:'pick', cands:sortByArt(col.cands), msg:`Read “${col.raw}” — pick the match` };
+  return { status:'pick', cands:sortByArt(prints), msg:'Can\'t tell the version — pick yours' };
+}
+
+/* ---------- Live loop ---------- */
 async function scanLoop(){
   while (loopOn){
     const v = $('video');
-    if (!busy && v.videoWidth){
+    if (!busy && !paused && v.videoWidth){
       busy = true;
       try {
-        const box = layoutGuide();
-        const canvas = cropName(v, v.videoWidth, v.videoHeight, box, $('cam').clientWidth, $('cam').clientHeight);
-        const r = await readCanvas(canvas);
-        handleRead(r);
+        const gd = layoutGuide(), W = $('cam').clientWidth, H = $('cam').clientHeight;
+        const r = await readCanvas(cropName(v, v.videoWidth, v.videoHeight, gd.name, W, H));
+        if (!paused) handleRead(r, () => {
+          // grab this exact frame to work out the version from
+          const f = document.createElement('canvas'); f.width = v.videoWidth; f.height = v.videoHeight;
+          f.getContext('2d').drawImage(v, 0, 0);
+          return { frame:f, card: toSrc(gd.card, v.videoWidth, v.videoHeight, W, H) };
+        });
       } catch (e){ console.warn(e); }
       busy = false;
     }
-    await sleep(250);
+    await sleep(200);
   }
 }
 
-function handleRead({ text, matches }){
+function handleRead({ text, matches }, grab){
   const top = matches[0];
-  if (!top || top.score < .55){
+  const ok = top && top.score >= .7 && lengthOK(top.read || text, top.name);
+  if (!ok){
     $('nameBox').classList.remove('hit');
     setStatus(text ? `Reading… "${text}"` : 'Looking for a card name…');
     lastRead = { name:null, n:0 };
     return;
   }
   if (top.name === lastRead.name) lastRead.n++; else lastRead = { name:top.name, n:1 };
-  const sure = top.score >= .85 || (lastRead.n >= 2 && top.score >= .6);
   setStatus(`Read "${text}" → ${top.name} (${Math.round(top.score * 100)}%)`);
-  if (!sure) return;
+  // Strict: the same card must be read twice in a row
+  if (lastRead.n < 2) return;
   $('nameBox').classList.add('hit');
   const now = Date.now();
-  if (top.name === lastAdded.name && now - lastAdded.seen < 3000){ lastAdded.seen = now; return; }  // same card still in view
+  if (top.name === lastAdded.name && now - lastAdded.seen < 3000){ lastAdded.seen = now; return; }   // same card still in view
   lastAdded = { name:top.name, seen:now };
-  showFound(top.name, matches.slice(1).filter(m => m.score > .45).map(m => m.name));
-  if (S.autoAdd !== false) commitFound();
+  const strong = top.score >= .9;
+  const alts = matches.slice(1).filter(m => m.score > .5).map(m => m.name);
   ding();
+  const snap = grab();
+  openConfirm(top.name, { alts, snap, auto: strong });
 }
 
 function ding(){
@@ -678,46 +903,120 @@ function ding(){
   navigator.vibrate?.(40);
 }
 
-function showFound(name, alts = []){
-  found = { name, added:false };
-  const c = info(name);
-  $('fName').textContent = name;
-  $('fMeta').textContent = 'Not added yet';
-  $('fImg').src = c.img || ''; $('fImg').alt = name;
-  $('fAdd').disabled = false; $('fAdd').textContent = `Add to ${targetName(S.target)}`;
-  $('fAlts').innerHTML = alts.length ? `<span class="small dim" style="width:100%">Not it? Tap the right one:</span>` + alts.map(a => `<button class="sm ghost" data-n="${esc(a)}">${esc(a)}</button>`).join('') : '';
-  ensureCards([name]).then(() => { if (found?.name === name){ const d = info(name); $('fImg').src = d.img || ''; if (!found.added) $('fMeta').textContent = `${costText(d.cost)}  ${d.type}`; } });
+/* ---------- Confirm screen ---------- */
+let CF = null;   // { name, list, pos, fin, qty, det, alts, token }
+async function openConfirm(name, { alts = [], snap = null, auto = false } = {}){
+  const token = Symbol();
+  paused = true;
+  CF = { name, list:[], pos:0, fin:'nonfoil', qty:1, det:null, alts, token, chosen:false };
+  $('confirm').classList.remove('hide');
+  drawConfirm();
+  ensureCards([name]).then(() => CF?.token === token && drawConfirm());
+  const det = await detectVersion(name, snap?.frame, snap?.card);
+  if (CF?.token !== token) return;
+  const all = PR[name] || [];
+  CF.det = det;
+  CF.list = [...det.cands, ...all.filter(p => !det.cands.includes(p))];
+  CF.pos = 0;
+  CF.chosen = ['exact', 'art', 'only'].includes(det.status);
+  CF.fin = CF.list[0]?.fin.includes('nonfoil') ? 'nonfoil' : (CF.list[0]?.fin[0] || 'nonfoil');
+  // Auto-add only when the name AND the version are certain
+  if (auto && S.autoAdd && CF.chosen && CF.list[0]?.fin.includes('nonfoil')){ commitConfirm(true); return; }
+  drawConfirm();
 }
-function commitFound(){
-  if (!found) return;
-  addTo(S.target, found.name, 1);
-  history.unshift({ name:found.name, target:S.target });
-  found.added = true;
-  $('fMeta').textContent = `Added to ${targetName(S.target)} ✓`;
-  $('fAdd').textContent = '+1 more copy';
+function drawConfirm(){
+  if (!CF) return;
+  const p = CF.list[CF.pos], c = info(CF.name);
+  $('cfName').textContent = CF.name;
+  $('cfImg').src = p?.img || c.img || ''; $('cfImg').alt = CF.name;
+  $('cfSet').textContent = p ? `${p.sn} · ${p.set.toUpperCase()} #${p.cn}${p.rel ? ' · ' + p.rel.slice(0, 4) : ''}` : (CF.det ? '' : 'Working out the version…');
+  const st = $('cfState');
+  if (!CF.det){ st.className = 'wait'; st.textContent = 'Checking version…'; }
+  else if (CF.chosen && CF.pos === 0){ st.className = 'ok'; st.textContent = CF.det.msg; }
+  else if (CF.chosen){ st.className = 'ask'; st.textContent = 'Your pick'; }
+  else { st.className = 'ask'; st.textContent = CF.det.msg; }
+  const nc = CF.det?.cands?.length || 0;
+  $('cfPos').textContent = CF.list.length ? `${CF.pos + 1} of ${CF.list.length}${nc && nc < CF.list.length && CF.pos < nc ? ` · ${nc} likely` : ''}` : '';
+  $('cfPrev').disabled = $('cfNext').disabled = CF.list.length < 2;
+  $('cfAll').classList.toggle('hide', CF.list.length < 2);
+  const fins = p?.fin || ['nonfoil'];
+  if (!fins.includes(CF.fin)) CF.fin = fins[0];
+  $('cfFin').innerHTML = fins.map(f => `<button class="chip ${f === CF.fin ? 'on' : ''}" data-f="${f}">${FIN[f] || f}</button>`).join('');
+  $('cfAlts').innerHTML = CF.alts.length ? `<span class="small dim" style="width:100%">Wrong card? Tap the right one:</span>` + CF.alts.map(a => `<button class="sm ghost" data-n="${esc(a)}">${esc(a)}</button>`).join('') : '';
+  $('cfQty').textContent = CF.qty;
+  $('cfAdd').disabled = !CF.det;
+  $('cfAdd').textContent = !CF.det ? 'Checking…' : `Add${CF.qty > 1 ? ' ' + CF.qty : ''} to ${targetName(S.target)}`;
+}
+function closeConfirm(){
+  $('confirm').classList.add('hide'); CF = null;
+  lastAdded.seen = Date.now(); lastRead = { name:null, n:0 };
+  setTimeout(() => { paused = false; }, 600);   // a moment to move the card away
+}
+function commitConfirm(auto = false){
+  if (!CF) return;
+  const p = CF.list[CF.pos];
+  const ver = p ? { set:p.set, cn:p.cn, fin:CF.fin } : null;
+  addTo(S.target, CF.name, CF.qty, ver);
+  history.unshift({ name:CF.name, target:S.target, ver, qty:CF.qty });
+  $('fName').textContent = CF.name;
+  $('fMeta').textContent = `${ver ? vlabel(ver) + ' · ' : ''}${CF.qty > 1 ? CF.qty + ' copies · ' : ''}${targetName(S.target)}`;
+  $('fImg').src = p?.img || info(CF.name).img || '';
   $('fUndo').disabled = false;
   renderRecent();
+  toast(`${auto ? 'Auto-added' : 'Added'} ${CF.name}${ver ? ' (' + vlabel(ver) + ')' : ''}`);
+  closeConfirm();
 }
-$('fAdd').onclick = () => { if (!found) return; commitFound(); toast(`Added ${found.name}`); };
+$('cfPrev').onclick = () => { if (!CF?.list.length) return; CF.pos = (CF.pos - 1 + CF.list.length) % CF.list.length; CF.chosen = true; drawConfirm(); };
+$('cfNext').onclick = () => { if (!CF?.list.length) return; CF.pos = (CF.pos + 1) % CF.list.length; CF.chosen = true; drawConfirm(); };
+$('cfFin').onclick = e => { const b = e.target.closest('button'); if (b && CF){ CF.fin = b.dataset.f; drawConfirm(); } };
+$('cfMinus').onclick = () => { if (CF && CF.qty > 1){ CF.qty--; drawConfirm(); } };
+$('cfPlus').onclick = () => { if (CF){ CF.qty++; drawConfirm(); } };
+$('cfSkip').onclick = closeConfirm;
+$('cfAdd').onclick = () => commitConfirm(false);
+$('cfAll').onclick = () => { if (!CF) return; const n = CF.name; versionPicker(n, CF.list[CF.pos], v => { if (CF?.name !== n) return; const i = CF.list.findIndex(p => p.set === v.set && p.cn === v.cn); if (i >= 0){ CF.pos = i; CF.fin = v.fin; CF.chosen = true; drawConfirm(); } }); };
+$('cfAlts').onclick = e => {
+  const b = e.target.closest('button'); if (!b || !CF) return;
+  const others = [CF.name, ...CF.alts].filter(a => a !== b.dataset.n).slice(0, 3);
+  lastAdded = { name:b.dataset.n, seen:Date.now() };
+  openConfirm(b.dataset.n, { alts: others });   // the photo was of a different card, so pick the version by hand
+};
+
 $('fUndo').onclick = () => {
   const h = history.shift(); if (!h) return;
-  addTo(h.target, h.name, -1); toast(`Removed ${h.name}`);
-  if (found?.name === h.name){ found.added = false; $('fMeta').textContent = 'Removed'; $('fAdd').textContent = `Add to ${targetName(S.target)}`; }
+  addTo(h.target, h.name, -h.qty, h.ver); toast(`Removed ${h.name}`);
+  $('fName').textContent = history[0]?.name || 'Nothing yet'; $('fMeta').textContent = history[0] ? targetName(history[0].target) : 'Removed';
+  $('fImg').src = history[0] ? info(history[0].name).img : '';
   lastAdded = { name:null, seen:0 };
   $('fUndo').disabled = !history.length; renderRecent();
 };
-$('fAlts').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  const wasAdded = found?.added, wrong = found?.name;
-  if (wasAdded && history[0]?.name === wrong){ const h = history.shift(); addTo(h.target, h.name, -1); }
-  showFound(b.dataset.n);
-  lastAdded = { name:b.dataset.n, seen:Date.now() };
-  if (wasAdded) commitFound();
-};
 function renderRecent(){
-  $('recent').innerHTML = history.length ? history.slice(0, 30).map(h => `<li><span class="grow">${esc(h.name)}</span><span class="small dim">${esc(targetName(h.target))}</span></li>`).join('') : '<li class="dim small">No cards added yet.</li>';
+  $('recent').innerHTML = history.length ? history.slice(0, 30).map(h => `<li><span class="grow">${h.qty > 1 ? h.qty + '× ' : ''}${esc(h.name)}${h.ver ? ` <span class="small dim">${esc(vlabel(h.ver))}</span>` : ''}</span><span class="small dim">${esc(targetName(h.target))}</span></li>`).join('') : '<li class="dim small">No cards added yet.</li>';
 }
-hookSearch('scanSearch', 'scanSugg', n => { showFound(n); commitFound(); toast(`Added ${n}`); });
+hookSearch('scanSearch', 'scanSugg', n => openConfirm(n));
+
+/* ---------- Version picker (grid of every printing) ---------- */
+async function versionPicker(name, current, cb){
+  sheet(`<h2>${esc(name)}</h2><p class="small dim" id="vpMsg">Loading versions…</p><div id="vpGrid" class="vpGrid"></div>`);
+  const list = await printings(name);
+  if (!$('vpGrid')) return;
+  $('vpMsg').textContent = list.length ? `${list.length} version${list.length === 1 ? '' : 's'}. Tap yours, then pick the finish.` : 'Couldn\'t load versions — check your connection.';
+  let sel = current ? list.findIndex(p => p.set === current.set && p.cn === current.cn) : -1, fin = current?.fin || 'nonfoil';
+  const draw = () => {
+    $('vpGrid').innerHTML = list.map((p, i) => `<button class="vp ${i === sel ? 'on' : ''}" data-i="${i}"><img src="${esc(p.sm)}" alt="" loading="lazy"><span>${esc(p.set.toUpperCase())} #${esc(p.cn)}</span><small>${esc(p.sn)}</small></button>`).join('')
+      + (sel >= 0 ? '' : '');
+    let bar = $('vpBar');
+    if (sel >= 0){
+      const p = list[sel]; if (!p.fin.includes(fin)) fin = p.fin[0];
+      if (!bar){ bar = document.createElement('div'); bar.id = 'vpBar'; $('sheetBody').appendChild(bar); }
+      bar.innerHTML = `<div class="chips">${p.fin.map(f => `<button class="chip ${f === fin ? 'on' : ''}" data-f="${f}">${FIN[f] || f}</button>`).join('')}</div>
+        <button class="pri" id="vpOk" style="width:100%;margin-top:10px">Use ${esc(p.set.toUpperCase())} #${esc(p.cn)}${fin !== 'nonfoil' ? ' · ' + esc(FIN[fin] || fin) : ''}</button>`;
+      bar.querySelector('.chips').onclick = e => { const b = e.target.closest('button'); if (b){ fin = b.dataset.f; draw(); } };
+      $('vpOk').onclick = () => { closeSheet(); cb({ set:list[sel].set, cn:list[sel].cn, fin }); };
+    }
+  };
+  $('vpGrid').onclick = e => { const b = e.target.closest('.vp'); if (b){ sel = +b.dataset.i; draw(); $('vpBar')?.scrollIntoView({ block:'nearest', behavior:'smooth' }); } };
+  draw();
+}
 
 // Read every line of text in a photo and keep the one that best matches a card name
 async function readPhoto(img){
@@ -727,24 +1026,22 @@ async function readPhoto(img){
   const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.3)'; g.drawImage(img, 0, 0, c.width, c.height);
   const w = await getWorker();
   const lines = [];
+  const good = l => (matchText(cleanText(l.text), 1)[0]?.score || 0) > .9;
   try {
-    for (const psm of ['3', '11']){          // page layout, then scattered text
+    for (const psm of ['3', '11']){
       await w.setParameters({ tessedit_pageseg_mode: psm });
       const { data } = await w.recognize(c);
       lines.push(...(data.lines || []));
-      if (lines.some(l => (matchText(cleanText(l.text), 1)[0]?.score || 0) > .9)) break;
+      if (lines.some(good)) break;
     }
   } finally { await w.setParameters({ tessedit_pageseg_mode: '7' }); }
-  const good = l => (matchText(cleanText(l.text), 1)[0]?.score || 0) > .9;
   if (!lines.some(good)){
-    // Second try: cut out each spot where text was found and read it on its own, cleaned up
-    const spots = lines.filter(l => l.bbox.y1 - l.bbox.y0 > 8 && l.bbox.y0 < c.height * .75)
-      .sort((a, b) => a.bbox.y0 - b.bbox.y0).slice(0, 10);
+    const spots = lines.filter(l => l.bbox.y1 - l.bbox.y0 > 8 && l.bbox.y0 < c.height * .75).sort((a, b) => a.bbox.y0 - b.bbox.y0).slice(0, 10);
     for (const l of spots){
       const bh = l.bbox.y1 - l.bbox.y0, pad = bh * .6;
-      const box = { x: Math.max(0, l.bbox.x0 - pad * 4), y: Math.max(0, l.bbox.y0 - pad), w: 0, h: bh + pad * 2 };
-      box.w = Math.min(c.width - box.x, (l.bbox.x1 - l.bbox.x0) + pad * 30);
-      const { data } = await w.recognize(cropName(c, c.width, c.height, box, c.width, c.height, 1));
+      const r = { x: Math.max(0, l.bbox.x0 - pad * 4), y: Math.max(0, l.bbox.y0 - pad), w: 0, h: bh + pad * 2 };
+      r.w = Math.min(c.width - r.x, (l.bbox.x1 - l.bbox.x0) + pad * 30);
+      const { data } = await w.recognize(cropClean(c, r));
       lines.push({ text: data.text, bbox: l.bbox });
       if (good(lines[lines.length - 1])) break;
     }
@@ -752,10 +1049,10 @@ async function readPhoto(img){
   let best = null;
   for (const line of lines){
     const text = cleanText(line.text); if (text.length < 3) continue;
-    const m = matchText(text, 4); if (!m[0]) continue;
-    let score = m[0].score + (1 - line.bbox.y0 / c.height) * .03;   // names are near the top
-    if (m[0].score < .95 && /\b(legendary|creature|instant|sorcery|enchantment|artifact|planeswalker|basic land)\b/i.test(text)) score -= .2;  // probably the type line
-    if (!best || score > best.s) best = { s: score, text, matches: m };
+    const m = matchText(text, 4); if (!m[0] || !lengthOK(m[0].read, m[0].name)) continue;
+    let score = m[0].score + (1 - line.bbox.y0 / c.height) * .03;
+    if (m[0].score < .95 && /\b(legendary|creature|instant|sorcery|enchantment|artifact|planeswalker|basic land)\b/i.test(text)) score -= .2;
+    if (!best || score > best.s) best = { s: score, text, matches: m, bbox: line.bbox, scale: s };
   }
   return best;
 }
@@ -768,12 +1065,16 @@ $('photoIn').onchange = async e => {
   const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
   let best = null;
   try { best = await readPhoto(img); } catch (err){ setStatus(err.message); return; }
-  URL.revokeObjectURL(img.src);
-  if (!best || best.matches[0].score < .5){ setStatus('Couldn\'t read a name. Try a closer, flatter photo, or type the name below.'); return; }
+  if (!best || best.matches[0].score < .7){ setStatus('Couldn\'t read a name. Try a closer, flatter photo, or type the name below.'); URL.revokeObjectURL(img.src); return; }
   setStatus(`Read "${best.text}" → ${best.matches[0].name}`);
-  showFound(best.matches[0].name, best.matches.slice(1).filter(m => m.score > .45).map(m => m.name));
-  if (S.autoAdd !== false) commitFound();
+  // estimate where the card is from where its name was found
+  const b = best.bbox, sc = best.scale, nameW = (b.x1 - b.x0) / sc, x0 = b.x0 / sc, y0 = b.y0 / sc;
+  const cw = Math.max(nameW / .7, (b.y1 - b.y0) / sc / .035 * 63 / 88);   // from the name's width or its letter height
+  const card = { x: x0 - cw * .07, y: y0 - cw * 88 / 63 * .045, w: cw, h: cw * 88 / 63 };
+  const frame = document.createElement('canvas'); frame.width = img.naturalWidth; frame.height = img.naturalHeight; frame.getContext('2d').drawImage(img, 0, 0);
+  URL.revokeObjectURL(img.src);
   ding();
+  openConfirm(best.matches[0].name, { alts: best.matches.slice(1).filter(m => m.score > .5).map(m => m.name), snap: { frame, card }, auto: best.matches[0].score >= .9 });
 };
 
 /* =====================================================================
@@ -785,7 +1086,13 @@ $('collColors').innerHTML = COLORS.map(c => `<button class="chip" data-c="${c}">
 $('collColors').onclick = e => { const b = e.target.closest('button'); if (!b) return; const c = b.dataset.c; collColor.has(c) ? collColor.delete(c) : collColor.add(c); b.classList.toggle('on'); renderColl(); };
 $('collFilter').oninput = () => renderColl();
 $('collSort').onchange = () => renderColl();
-hookSearch('collAdd', 'collSugg', n => { addTo('coll', n, 1); toast(`Added ${n}`); });
+hookSearch('collAdd', 'collSugg', n => versionPicker(n, null, v => { addTo('coll', n, 1, v); toast(`Added ${n} (${vlabel(v)})`); }));
+function verTags(n, q){
+  const vs = S.vers[n] || {}, un = q - sumV(vs);
+  const tags = Object.entries(vs).map(([k, c]) => `<span class="vtag ${vparse(k).fin !== 'nonfoil' ? 'f' : ''}">${esc(vlabel(vparse(k)))}${c > 1 ? ' ×' + c : ''}</span>`);
+  if (un > 0 && tags.length) tags.push(`<span class="vtag">${un} unset</span>`);
+  return tags.length ? `<div style="margin-top:3px;margin-left:-4px">${tags.join('')}</div>` : '';
+}
 const typeOf = t => (['Creature','Planeswalker','Battle','Instant','Sorcery','Artifact','Enchantment','Land'].find(x => t.includes(x)) || 'Other');
 
 function renderColl(){
@@ -806,7 +1113,7 @@ function drawColl(){
   $('collList').innerHTML = rows.length ? rows.map(r => `
     <div class="crow" data-n="${esc(r.n)}">
       ${thumb(r.c)}
-      <div class="t" data-act="open"><b>${esc(r.n)}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span></div>
+      <div class="t" data-act="open"><b>${esc(r.n)}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span>${verTags(r.n, r.q)}</div>
       <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>
     </div>`).join('') : `<p class="dim">${Object.keys(S.coll).length ? 'No cards match that filter.' : 'Your collection is empty. Scan some cards or add them by name above.'}</p>`;
 }
@@ -885,6 +1192,7 @@ function drawDeck(){
   $('dCurve').innerHTML = buckets.map((b, i) => `<div><em>${b || ''}</em><i style="height:${b / mx * 100}%"></i>${i === 7 ? '7+' : i}</div>`).join('');
   const colorCount = {}; for (const [n, q] of Object.entries(d.cards)) for (const s of (info(n).cost.match(/[WUBRG]/g) || [])) colorCount[s] = (colorCount[s] || 0) + q;
   $('dColors').innerHTML = Object.keys(colorCount).length ? 'Color symbols: ' + Object.entries(colorCount).map(([c, k]) => `<i class="pip ${c}"></i> ${k}`).join(' &nbsp; ') : '';
+  drawTokens(d);
   // groups
   const groups = {};
   for (const [n, q] of Object.entries(d.cards)){ const c = info(n); (groups[typeOf(c.type)] ||= []).push({ n, q, c }); }
@@ -895,7 +1203,7 @@ function drawDeck(){
     return `<div class="grp"><h3>${g === 'Other' ? 'Loading…' : g + (g === 'Sorcery' ? '' : '')} (${rows.reduce((a, r) => a + r.q, 0)})</h3>` + rows.map(r => {
       const have = S.coll[r.n] || 0;
       return `<div class="crow ${bad.has(r.n) ? 'bad' : ''}" data-n="${esc(r.n)}">${thumb(r.c)}
-        <div class="t" data-act="open"><b>${esc(r.n)}<span class="own ${have >= r.q ? 'y' : 'n'}">${have >= r.q ? 'owned' : 'need'}</span></b><span>${esc(costText(r.c.cost))} ${esc(r.c.type)}</span></div>
+        <div class="t" data-act="open"><b>${esc(r.n)}<span class="own ${have >= r.q ? 'y' : 'n'}">${have >= r.q ? 'owned' : 'need'}</span>${d.ver?.[r.n] ? vtag(d.ver[r.n]) : ''}</b><span>${esc(costText(r.c.cost))} ${esc(r.c.type)}</span></div>
         <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div></div>`;
     }).join('') + '</div>';
   }).join('') : '<p class="dim">No cards yet. Add them by name, scan them in, or import a list from More.</p>';
@@ -913,13 +1221,96 @@ $('dCards').onclick = e => {
 };
 hookSearch('deckAdd', 'deckSugg', n => { addTo(openDeckId, n, 1); toast(`Added ${n}`); });
 $('dScan').onclick = () => { S.target = openDeckId; save(); go('scan'); };
+$('dLands').onclick = () => landsSheet(deckById(openDeckId));
+
+/* ---------- Lands: add basics in bulk ---------- */
+const BASICS = { W:'Plains', U:'Island', B:'Swamp', R:'Mountain', G:'Forest', C:'Wastes' };
+function landsSheet(d){
+  const { ci, count } = checkDeck(d);
+  const cols = ci.size ? [...'WUBRG'].filter(c => ci.has(c)) : ['C'];
+  const add = Object.fromEntries(cols.map(c => [c, 0]));
+  const draw = () => {
+    const extra = Object.values(add).reduce((a, b) => a + b, 0), after = count + extra;
+    sheet(`<h2>Add lands</h2>
+      <p class="small dim" style="margin-top:0">Deck has ${count} cards. ${after === 100 ? 'These bring it to exactly 100.' : after < 100 ? `After this: ${after} (${100 - after} short).` : `After this: ${after} (${after - 100} too many).`}</p>
+      ${cols.map(c => `<div class="vrow" data-c="${c}"><span class="grow"><i class="pip ${c}"></i> ${BASICS[c]} <span class="small dim">(in deck: ${d.cards[BASICS[c]] || 0})</span></span>
+        <div class="qty"><button data-a="m10" class="sm" style="width:auto;padding:0 8px">−10</button><button data-a="m">−</button><output>${add[c]}</output><button data-a="p">+</button><button data-a="p10" class="sm" style="width:auto;padding:0 8px">+10</button></div></div>`).join('')}
+      <button id="lFill" style="width:100%;margin-top:12px">Fill to 100 with basics (split by your mana symbols)</button>
+      <div class="row" style="margin-top:10px"><button class="ghost grow" id="lNo">Cancel</button><button class="pri grow" id="lGo" ${extra ? '' : 'disabled'}>Add ${extra} land${extra === 1 ? '' : 's'}</button></div>`);
+    $('sheetBody').onclick = e => {
+      const b = e.target.closest('button[data-a]'), row = e.target.closest('.vrow'); if (!b || !row) return;
+      const c = row.dataset.c, a = b.dataset.a;
+      add[c] = Math.max(0, add[c] + (a === 'p' ? 1 : a === 'm' ? -1 : a === 'p10' ? 10 : -10)); draw();
+    };
+    $('lFill').onclick = () => {
+      const need = 100 - count; if (need <= 0) return toast('Deck already has 100 or more');
+      const sym = Object.fromEntries(cols.map(c => [c, 0]));
+      for (const [n, q] of Object.entries(d.cards)) for (const m of (info(n).cost.match(/[WUBRG]/g) || [])) if (m in sym) sym[m] += q;
+      for (const n of d.cmd) for (const m of (info(n).cost.match(/[WUBRG]/g) || [])) if (m in sym) sym[m] += 1;
+      const tot = Object.values(sym).reduce((a, b) => a + b, 0);
+      cols.forEach(c => add[c] = 0);
+      if (!tot){ cols.forEach((c, i) => add[c] = Math.floor(need / cols.length) + (i < need % cols.length ? 1 : 0)); }
+      else {
+        let left = need;
+        const share = cols.map(c => ({ c, x: need * sym[c] / tot }));
+        share.forEach(s => { add[s.c] = Math.floor(s.x); left -= add[s.c]; });
+        share.sort((a, b) => (b.x % 1) - (a.x % 1)).slice(0, left).forEach(s => add[s.c]++);
+      }
+      draw();
+    };
+    $('lNo').onclick = closeSheet;
+    $('lGo').onclick = () => {
+      for (const c of cols) if (add[c]) d.cards[BASICS[c]] = (d.cards[BASICS[c]] || 0) + add[c];
+      save(); closeSheet(); ensureCards(cols.map(c => BASICS[c])).then(render); render(); toast(`Added ${extra} lands`);
+    };
+  };
+  draw();
+}
+
+/* ---------- Tokens the deck can make ---------- */
+let TOK = store.get('ds_tokens', {});   // token id -> { name, type, img, sm }
+const tokLoading = new Set();
+async function loadTokens(ids){
+  const need = ids.filter(id => !TOK[id] && !tokLoading.has(id)); if (!need.length) return;
+  need.forEach(id => tokLoading.add(id));
+  for (let i = 0; i < need.length; i += 75){
+    try {
+      const r = await fetch(API + '/cards/collection', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ identifiers: need.slice(i, i + 75).map(id => ({ id })) }) });
+      const j = await r.json();
+      for (const c of j.data || []){ const f = c.card_faces?.[0] || {}, im = c.image_uris || f.image_uris || {};
+        TOK[c.id] = { name:c.name, type:c.type_line || f.type_line || '', img:im.normal || '', sm:im.small || '', art:im.art_crop || '', pt: c.power != null ? `${c.power}/${c.toughness}` : '' }; }
+    } catch (e){ console.warn(e); }
+    await sleep(110);
+  }
+  try { localStorage.setItem('ds_tokens', JSON.stringify(TOK)); } catch {}
+}
+function drawTokens(d){
+  const by = new Map();   // token key -> { ids, makers }
+  for (const n of [...d.cmd, ...Object.keys(d.cards)]){
+    for (const t of info(n).tk || []){
+      const T = TOK[t.id], key = T ? `${T.name}|${T.type}|${T.pt}` : t.id;
+      const e = by.get(key) || { id:t.id, name:t.name, makers:new Set() }; e.makers.add(n); by.set(key, e);
+    }
+  }
+  const list = [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const missing = list.filter(t => !TOK[t.id]).map(t => t.id);
+  if (missing.length) loadTokens(missing).then(() => { if (view === 'deck' && openDeckId === d.id) drawTokens(d); });
+  $('dTokens').innerHTML = list.length ? list.map(t => { const T = TOK[t.id] || {};
+    return `<div class="crow" data-id="${esc(t.id)}">${T.art ? `<img src="${esc(T.art)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
+      <div class="t" data-act="tok"><b>${esc(T.name || t.name)}${T.pt ? ` <span class="small dim">${esc(T.pt)}</span>` : ''}</b><span>${esc(T.type || 'Token')} · made by ${esc([...t.makers].join(', '))}</span></div></div>`; }).join('')
+    : '<p class="dim small">None of the cards in this deck make tokens' + (Object.keys(d.cards).length ? '.' : ' yet.') + '</p>';
+}
+$('dTokens').onclick = e => {
+  const row = e.target.closest('.crow'); if (!row) return; const T = TOK[row.dataset.id]; if (!T) return;
+  sheet(`${T.img ? `<img class="bigCard" src="${esc(T.img)}" alt="${esc(T.name)}">` : ''}<h2>${esc(T.name)}</h2><p class="small dim">${esc(T.type)} ${esc(T.pt)}</p>`);
+};
 $('dExport').onclick = () => exportSheet(deckById(openDeckId));
 $('dMenu').onclick = () => deckMenu(deckById(openDeckId));
 
 /* =====================================================================
    SHEETS (popups)
    ===================================================================== */
-function sheet(html){ $('sheetBody').innerHTML = html; $('sheetBg').classList.add('on'); $('sheet').classList.add('on'); $('sheet').scrollTop = 0; }
+function sheet(html){ $('sheetBody').onclick = null; $('sheetBody').innerHTML = html; $('sheetBg').classList.add('on'); $('sheet').classList.add('on'); $('sheet').scrollTop = 0; }
 function closeSheet(){ $('sheetBg').classList.remove('on'); $('sheet').classList.remove('on'); }
 $('sheetBg').onclick = closeSheet;
 
@@ -935,32 +1326,61 @@ function confirmSheet(title, text, okText, cb){
   $('cNo').onclick = closeSheet; $('cOk').onclick = () => { closeSheet(); cb(); };
 }
 
+const vtag = v => `<span class="vtag ${v.fin && v.fin !== 'nonfoil' ? 'f' : ''}">${esc(vlabel(v))}</span>`;
 function cardSheet(name, ctx, isCmd = false){
   const c = info(name), d = ctx !== 'coll' ? deckById(ctx) : null;
-  const have = S.coll[name] || 0;
-  sheet(`${c.img ? `<img class="bigCard" src="${esc(c.img)}" alt="${esc(name)}">` : ''}
+  const have = S.coll[name] || 0, vs = S.vers[name] || {}, unset = have - sumV(vs);
+  const dv = d?.ver?.[name], dp = dv && findPrint(name, dv);
+  const shown = dp?.img || (Object.keys(vs).length === 1 && findPrint(name, vparse(Object.keys(vs)[0]))?.img) || c.img;
+  sheet(`${shown ? `<img class="bigCard" src="${esc(shown)}" alt="${esc(name)}">` : ''}
     <h2>${esc(name)}</h2>
     <div class="small dim">${esc(costText(c.cost))} · ${esc(c.type)} ${c.legal !== 'legal' ? `· <b style="color:var(--bad)">${c.legal === 'banned' ? 'Banned in Commander' : 'Not legal in Commander'}</b>` : ''}</div>
     ${c.text ? `<div class="oracle">${esc(c.text)}</div>` : ''}
-    <div class="small dim" style="margin-bottom:10px">In your collection: <b style="color:var(--ink)">${have}</b></div>
-    <div class="row" style="margin-bottom:8px">
-      <button class="grow sm" id="sCollAdd">+1 to collection</button>
-      ${have ? '<button class="grow sm" id="sCollDec">−1 from collection</button>' : ''}
-    </div>
-    ${d ? `<div class="row" style="margin-bottom:8px">
+    ${d ? `<h3 style="font:600 13px Inter;color:var(--dim);margin:14px 0 6px">In this deck</h3>
+      <div class="row" style="margin-bottom:8px"><span class="grow">${dv ? vtag(dv) : '<span class="dim small">Version not set</span>'}</span><button class="sm" id="sDeckVer">${dv ? 'Change version' : 'Pick version'}</button></div>
+      <div class="row" style="margin-bottom:8px">
       ${isCmd ? '<button class="grow sm danger" id="sUnCmd">Remove as commander</button>'
-        : `${c.canCmd ? '<button class="grow sm" id="sMkCmd">Make commander</button>' : ''}<button class="grow sm danger" id="sDeckDel">Remove from deck</button>`}
-    </div>` : ''}
+        : `<button class="grow sm" id="sSwap">Swap for another card</button>${c.canCmd ? '<button class="grow sm" id="sMkCmd">Make commander</button>' : ''}<button class="grow sm danger" id="sDeckDel">Remove</button>`}
+      </div>` : ''}
+    <h3 style="font:600 13px Inter;color:var(--dim);margin:14px 0 2px">In your collection: <b style="color:var(--ink)">${have}</b></h3>
+    <div id="sVers">${Object.entries(vs).map(([k, q]) => `<div class="vrow" data-k="${esc(k)}"><span class="grow">${vtag(vparse(k))}</span>
+        <div class="qty"><button data-a="dec" aria-label="Remove one">−</button><output>${q}</output><button data-a="inc" aria-label="Add one">+</button></div></div>`).join('')}
+      ${unset > 0 ? `<div class="vrow" data-k=""><span class="grow small dim">${unset} with no version set</span><button class="sm" data-a="set">Set version</button>
+        <div class="qty"><button data-a="dec" aria-label="Remove one">−</button><output>${unset}</output></div></div>` : ''}
+    </div>
+    <div class="row" style="margin:8px 0"><button class="grow sm" id="sCollAddV">+ Add a copy (pick version)</button></div>
     ${S.decks.length ? `<label class="small dim" for="sToDeck">Add to a deck</label><div class="row" style="margin-top:4px"><select id="sToDeck" class="grow">${S.decks.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select><button class="sm pri" id="sToDeckGo">Add</button></div>` : ''}
     ${c.uri ? `<p class="small" style="margin-top:14px"><a href="${esc(c.uri)}" target="_blank" rel="noopener" style="color:var(--accent)">View on Scryfall ↗</a></p>` : ''}`);
+  const again = () => cardSheet(name, ctx, isCmd);
   const on = (id, f) => { const el = $(id); if (el) el.onclick = f; };
-  on('sCollAdd', () => { addTo('coll', name, 1); toast('Added to collection'); cardSheet(name, ctx, isCmd); });
-  on('sCollDec', () => { addTo('coll', name, -1); cardSheet(name, ctx, isCmd); });
+  $('sVers').onclick = e => {
+    const b = e.target.closest('button'), row = e.target.closest('.vrow'); if (!b || !row) return;
+    const v = row.dataset.k ? vparse(row.dataset.k) : null;
+    if (b.dataset.a === 'inc') addTo('coll', name, 1, v);
+    if (b.dataset.a === 'dec') addTo('coll', name, -1, v);
+    if (b.dataset.a === 'set') return versionPicker(name, null, nv => { S.vers[name] ||= {}; const k = vkey(nv); S.vers[name][k] = (S.vers[name][k] || 0) + 1; save(); render(); again(); });
+    again();
+  };
+  on('sCollAddV', () => versionPicker(name, null, nv => { addTo('coll', name, 1, nv); toast('Added to collection'); again(); }));
+  on('sDeckVer', () => versionPicker(name, dv, nv => { d.ver ||= {}; d.ver[name] = nv; save(); render(); again(); }));
+  on('sSwap', () => swapSheet(d, name));
   on('sMkCmd', () => { if (d.cmd.length >= 2) return toast('Already has two commanders'); delete d.cards[name]; d.cmd.push(name); save(); closeSheet(); render(); });
   on('sUnCmd', () => { d.cmd = d.cmd.filter(x => x !== name); save(); closeSheet(); render(); });
-  on('sDeckDel', () => { delete d.cards[name]; save(); closeSheet(); render(); });
+  on('sDeckDel', () => { delete d.cards[name]; if (d.ver) delete d.ver[name]; save(); closeSheet(); render(); });
   on('sToDeckGo', () => { addTo($('sToDeck').value, name, 1); toast(`Added to ${targetName($('sToDeck').value)}`); });
-  if (!c.type) ensureCards([name]).then(() => { if ($('sheet').classList.contains('on')) cardSheet(name, ctx, isCmd); });
+  if (!c.type) ensureCards([name]).then(() => { if ($('sheet').classList.contains('on')) again(); });
+  if (d || Object.keys(vs).length) printings(name).then(() => {});   // so version pictures are ready
+}
+function swapSheet(d, name){
+  sheet(`<h2>Swap ${esc(name)}</h2><p class="small dim" style="margin-top:0">Pick the card to put in its place. The quantity stays the same.</p>
+    <div class="search-wrap"><input type="search" id="swIn" placeholder="Search for a card…" autocomplete="off"><div class="sugg" id="swSugg"></div></div>`);
+  hookSearch('swIn', 'swSugg', n => {
+    if (n === name) return closeSheet();
+    const q = d.cards[name] || 1; delete d.cards[name]; if (d.ver) delete d.ver[name];
+    d.cards[n] = (d.cards[n] || 0) + q; save(); closeSheet(); ensureCards([n]).then(render); render();
+    toast(`Swapped in ${n}`);
+  });
+  setTimeout(() => $('swIn').focus(), 250);
 }
 
 function pickCommander(){
@@ -976,17 +1396,25 @@ function pickCommander(){
 }
 
 /* ---------- Export ---------- */
+// One line of a decklist. withVer adds "(SET) 123 *F*" so the other app shows your exact printing.
+function line(d, n, q, x, withVer){
+  const v = d.ver?.[n];
+  return `${q}${x} ${n}` + (withVer && v ? ` (${v.set.toUpperCase()}) ${v.cn}${v.fin === 'foil' ? ' *F*' : v.fin === 'etched' ? ' *E*' : ''}` : '');
+}
+const lines = (d, x, withVer) => Object.entries(d.cards).sort((a, b) => a[0].localeCompare(b[0])).map(([n, q]) => line(d, n, q, x, withVer)).join('\n');
+const cmdLines = (d, x, withVer, tag = '') => d.cmd.map(n => line(d, n, 1, x, withVer) + tag);
 const FORMATS = {
-  moxfield: { label:'Moxfield / Arena', note:'Paste into Moxfield (Import), Arena, or most deck sites.',
-    make: d => (d.cmd.length ? 'Commander\n' + d.cmd.map(n => `1 ${n}`).join('\n') + '\n\n' : '') + 'Deck\n' + lines(d, '') },
-  archidekt: { label:'Archidekt', note:'Paste into Archidekt’s Import. Commander is tagged.',
-    make: d => d.cmd.map(n => `1x ${n} [Commander]`).concat(lines(d, 'x').split('\n')).filter(Boolean).join('\n') },
-  plain: { label:'Plain list', note:'Commander first, then the 99. Works almost anywhere.',
-    make: d => d.cmd.map(n => `1 ${n}`).concat(lines(d, '').split('\n')).filter(Boolean).join('\n') },
+  moxfield: { label:'Moxfield', note:'Paste into Moxfield → Import. Includes set and number so your exact versions (and foils) carry over.',
+    make: d => (d.cmd.length ? 'Commander\n' + cmdLines(d, '', true).join('\n') + '\n\n' : '') + 'Deck\n' + lines(d, '', true) },
+  archidekt: { label:'Archidekt', note:'Paste into Archidekt → Import. Commander is tagged, versions included.',
+    make: d => cmdLines(d, 'x', true, ' [Commander]').concat(lines(d, 'x', true).split('\n')).filter(Boolean).join('\n') },
+  arena: { label:'Arena', note:'For MTG Arena (names only — Arena uses its own set list).',
+    make: d => (d.cmd.length ? 'Commander\n' + cmdLines(d, '', false).join('\n') + '\n\n' : '') + 'Deck\n' + lines(d, '', false) },
+  plain: { label:'Plain list', note:'Commander first, then the 99. Names only — works almost anywhere.',
+    make: d => cmdLines(d, '', false).concat(lines(d, '', false).split('\n')).filter(Boolean).join('\n') },
   mtgo: { label:'MTGO', note:'MTGO puts the commander in the sideboard section.',
-    make: d => lines(d, '') + (d.cmd.length ? '\n\n' + d.cmd.map(n => `1 ${n}`).join('\n') : '') }
+    make: d => lines(d, '', false) + (d.cmd.length ? '\n\n' + cmdLines(d, '', false).join('\n') : '') }
 };
-const lines = (d, x) => Object.entries(d.cards).sort((a, b) => a[0].localeCompare(b[0])).map(([n, q]) => `${q}${x} ${n}`).join('\n');
 
 function exportSheet(d){
   let fmt = S.exportFmt || 'moxfield';
@@ -1009,7 +1437,7 @@ async function copyText(ta){
 
 /* ---------- Import a pasted list ---------- */
 function parseList(text){
-  const out = { cmd:[], cards:{}, unknown:[] };
+  const out = { cmd:[], cards:{}, unknown:[], vers:{} };   // vers: name -> [{ set, cn, fin, q }]
   let section = 'deck';
   for (let raw of text.split(/\r?\n/)){
     let l = raw.trim();
@@ -1020,6 +1448,8 @@ function parseList(text){
     if (section === 'skip') continue;
     let isCmd = section === 'cmd';
     if (/\[commander[^\]]*\]|\*cmdr\*/i.test(l)) isCmd = true;
+    const fin = /\*F\*/i.test(l) ? 'foil' : /\*E\*/i.test(l) ? 'etched' : 'nonfoil';
+    const vm = l.match(/\(([A-Za-z0-9]{2,6})\)\s*([\w★-]+)?/);
     l = l.replace(/\[[^\]]*\]/g, '').replace(/\*[A-Za-z]+\*/g, '').replace(/\^[^^]*\^/g, '');
     const m = l.match(/^(\d+)\s*x?\s+(.+)$/i);
     let q = 1, name = l;
@@ -1028,8 +1458,19 @@ function parseList(text){
     const real = exactName(name) || (fuzzy(name, 1)[0]?.score > .8 ? fuzzy(name, 1)[0].name : null);
     if (!real){ out.unknown.push(name); continue; }
     if (isCmd && out.cmd.length < 2) out.cmd.push(real); else out.cards[real] = (out.cards[real] || 0) + q;
+    if (vm && vm[2]) (out.vers[real] ||= []).push({ set: vm[1].toLowerCase(), cn: vm[2], fin, q: isCmd ? 1 : q });
   }
   return out;
+}
+function addListToColl(p){
+  let k = 0;
+  for (const [n, q] of Object.entries(p.cards).concat(p.cmd.map(c => [c, 1]))){
+    S.coll[n] = (S.coll[n] || 0) + q; k += q;
+    for (const v of p.vers[n] || []){ const vs = (S.vers[n] ||= {}), key = vkey(v); vs[key] = (vs[key] || 0) + v.q; }
+    if (sumV(S.vers[n]) > S.coll[n]) S.coll[n] = sumV(S.vers[n]);
+  }
+  save();
+  return k;
 }
 function importSheet(d){
   sheet(`<h2>Import into ${esc(d.name)}</h2>
@@ -1044,7 +1485,9 @@ function importSheet(d){
     if ($('imReplace').checked){ d.cards = {}; if (p.cmd.length) d.cmd = []; }
     for (const c of p.cmd) if (!d.cmd.includes(c) && d.cmd.length < 2) d.cmd.push(c);
     for (const [n, q] of Object.entries(p.cards)) d.cards[n] = (d.cards[n] || 0) + q;
-    if ($('imColl').checked) for (const [n, q] of Object.entries(p.cards).concat(p.cmd.map(c => [c, 1]))) S.coll[n] = (S.coll[n] || 0) + q;
+    d.ver ||= {};
+    for (const [n, vs] of Object.entries(p.vers)){ const v = vs[0]; d.ver[n] = { set:v.set, cn:v.cn, fin:v.fin }; }
+    if ($('imColl').checked) addListToColl(p);
     save(); closeSheet(); ensureCards([...d.cmd, ...Object.keys(d.cards)]).then(render); render();
     toast(p.unknown.length ? `Imported. Couldn't find: ${p.unknown.slice(0, 3).join(', ')}${p.unknown.length > 3 ? '…' : ''}` : 'Imported!');
   };
@@ -1073,8 +1516,16 @@ function deckMenu(d){
 /* ---------- Collection export + backup ---------- */
 function collExportSheet(){
   const list = Object.entries(S.coll).sort((a, b) => a[0].localeCompare(b[0]));
-  const plain = list.map(([n, q]) => `${q} ${n}`).join('\n');
-  const csv = 'Count,Name\n' + list.map(([n, q]) => `${q},"${n.replace(/"/g, '""')}"`).join('\n');
+  // one row per version you own, plus a row for copies with no version set
+  const rows = [];
+  for (const [n, q] of list){
+    const vs = S.vers[n] || {};
+    for (const [k, c] of Object.entries(vs)) rows.push({ n, q:c, v:vparse(k) });
+    if (q - sumV(vs) > 0) rows.push({ n, q:q - sumV(vs), v:null });
+  }
+  const plain = rows.map(r => `${r.q} ${r.n}${r.v ? ` (${r.v.set.toUpperCase()}) ${r.v.cn}${r.v.fin === 'foil' ? ' *F*' : r.v.fin === 'etched' ? ' *E*' : ''}` : ''}`).join('\n');
+  const q2 = s => `"${String(s).replace(/"/g, '""')}"`;
+  const csv = '"Count","Name","Edition","Collector Number","Foil"\n' + rows.map(r => [r.q, q2(r.n), q2(r.v ? r.v.set : ''), q2(r.v ? r.v.cn : ''), q2(r.v?.fin === 'foil' ? 'foil' : r.v?.fin === 'etched' ? 'etched' : '')].join(',')).join('\n');
   let mode = 'plain';
   const draw = () => {
     sheet(`<h2>Collection</h2>
@@ -1092,7 +1543,7 @@ function collExportSheet(){
     $('sheetBody').querySelector('.seg').onclick = e => { const b = e.target.closest('button'); if (b){ mode = b.dataset.m; draw(); } };
     $('ceCopy').onclick = () => copyText($('ceTxt'));
     $('bkSave').onclick = () => {
-      const blob = new Blob([JSON.stringify({ app:'DeckScans', v:1, saved:new Date().toISOString(), coll:S.coll, decks:S.decks }, null, 1)], { type:'application/json' });
+      const blob = new Blob([JSON.stringify({ app:'DeckScans', v:1, saved:new Date().toISOString(), coll:S.coll, vers:S.vers, decks:S.decks }, null, 1)], { type:'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       const t = new Date(); a.download = `deckscans-backup-${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}.json`;
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -1101,15 +1552,14 @@ function collExportSheet(){
     $('bkIn').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       try { const j = JSON.parse(await f.text()); if (!j.coll || !j.decks) throw 0;
-        confirmSheet('Restore backup?', `This replaces your current collection and decks with the backup from ${j.saved ? new Date(j.saved).toLocaleDateString() : 'that file'}.`, 'Restore', () => { S.coll = j.coll; S.decks = j.decks; save(); render(); toast('Backup restored'); });
+        confirmSheet('Restore backup?', `This replaces your current collection and decks with the backup from ${j.saved ? new Date(j.saved).toLocaleDateString() : 'that file'}.`, 'Restore', () => { S.coll = j.coll; S.vers = j.vers || {}; S.decks = j.decks; save(); render(); toast('Backup restored'); });
       } catch { toast('That file isn’t a DeckScans backup'); }
     };
     $('ciGo').onclick = () => {
-      const p = parseList($('ciTxt').value); let k = 0;
-      for (const [n, q] of Object.entries(p.cards).concat(p.cmd.map(c => [c, 1]))){ S.coll[n] = (S.coll[n] || 0) + q; k += q; }
-      save(); closeSheet(); render(); toast(`Added ${k} cards${p.unknown.length ? ` · couldn't find ${p.unknown.length}` : ''}`);
+      const p = parseList($('ciTxt').value); const k = addListToColl(p);
+      closeSheet(); render(); toast(`Added ${k} cards${p.unknown.length ? ` · couldn't find ${p.unknown.length}` : ''}`);
     };
-    $('ceClear').onclick = () => confirmSheet('Empty collection?', 'Every card in your collection will be removed. Decks stay. Make a backup first if unsure.', 'Empty it', () => { S.coll = {}; save(); render(); });
+    $('ceClear').onclick = () => confirmSheet('Empty collection?', 'Every card in your collection will be removed. Decks stay. Make a backup first if unsure.', 'Empty it', () => { S.coll = {}; S.vers = {}; save(); render(); });
   };
   draw();
 }
