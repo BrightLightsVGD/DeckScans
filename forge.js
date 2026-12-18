@@ -321,6 +321,10 @@ function runtime(E){
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
       case 'kicked': case 'Kicked': return (o.kicked || 0) > 0;
+      case 'bargained': return !!o.bargained;
+      case 'PromisedGift': return o.giftTo != null;
+      case 'surged': return !!o.surged;
+      case 'evoked': return !!o.evoked;
       case 'renowned': return !!o.renowned;
       case 'Paired': return !!(o.pairedWith && E.findPerm(o.pairedWith));
       case 'PairedWith': return !!(ctx.srcPerm && o.uid === (E.findPerm(ctx.srcPerm.uid) || {}).pairedWith);
@@ -464,6 +468,7 @@ function runtime(E){
     if ((m = s.match(/^TriggerCount\$(\w+)/))){ const t = ctx.trig || {}; return t[m[1].charAt(0).toLowerCase() + m[1].slice(1)] ?? t.amount ?? 1; }
     if ((m = s.match(/^Remembered\$Amount/))) return (ctx.remembered || []).length;
     if (/^DungeonsCompleted\$Amount/.test(s)) return ctx.p?.dungeonsDone || 0;
+    if ((m = s.match(/^Count\$(PromisedGift|Bargained|Kicked|Surged|Evoked)\.(\d+)\.(\d+)/))){ const k = m[1], src = ctx.src || {}; const on = k === 'PromisedGift' ? src.giftTo != null : k === 'Bargained' ? !!src.bargained : k === 'Kicked' ? src.kicked > 0 : k === 'Surged' ? !!src.surged : !!src.evoked; return +(on ? m[2] : m[3]); }
     if (!(m = s.match(/^Count\$(\w+)\s*(.*)$/))) return 1;
     const k = m[1], rest = m[2] || '';
     const me = ctx.p, G = E.G();
@@ -511,6 +516,8 @@ function runtime(E){
       case 'DungeonsCompleted': case 'YouCompletedDungeons': return me.dungeonsDone || 0;
       case 'Initiative': return E.G().initiative === me.i ? 1 : 0;
       case 'TimesKicked': case 'Kicked': return ctx.src?.kicked || 0;
+      case 'Bargained': return ctx.src?.bargained ? 1 : 0;
+      case 'PromisedGift': return ctx.src?.giftTo != null ? 1 : 0;
       case 'YourSpeed': case 'Speed': return me.speed || 0;
       case 'Devoured': return ctx.src?.devoured || 0;
       case 'CardIntensity': return (E.G().intensity || {})[ctx.src?.uid] || 0;
@@ -629,6 +636,7 @@ function runtime(E){
         case 'OppNonRememberedController': out.push(...E.opps(ctx.p).filter(q => !(ctx.remembered || []).includes(q))); break;
         case 'Convoked': break;
         case 'SourceController': if (self) out.push(ctrlOf(self)); break;
+        case 'Promised': { const g = ctx.src?.giftTo ?? (self && self.giftTo); if (g != null) out.push(E.G().players[g]); break; }
         case 'ActivePlayer': out.push(P(E.G().active)); break;
         case 'ThisTargetedPlayer': out.push(...(ctx.tgts || []).filter(isPlayer)); break;
         case 'AttachedTo': { const a = self && E.findPerm(self.uid); const t2 = a?.attachedTo && E.findPerm(a.attachedTo); if (t2) out.push(t2); break; }
@@ -683,6 +691,8 @@ function runtime(E){
     if (max < min) max = min;
     if (!objs.length) return [];
     const bad = harmful(sa);
+    if (ctx.src?.overloaded){ const all = objs.filter(o => !isPlayer(o) && (bad ? ctrlOf(o) !== ctx.p : ctrlOf(o) === ctx.p)); return wardCheck(all.length ? all : objs.filter(o => !isPlayer(o)), ctx); }
+    if (ctx.src?.striveMax != null) max = Math.min(max, ctx.src.striveMax);
     if (E.ai(ctx.p)){
       const score = o => {
         if (isPlayer(o)) return bad ? (o === ctx.p ? -99 : (o === E.archenemy(ctx.p) ? 20 : 10) + (40 - o.life) / 4) : (o === ctx.p ? 20 : -5);
@@ -1100,7 +1110,9 @@ function runtime(E){
       const names = (p.Choices || '').split(',').map(s => s.trim());
       const n = amount(p.CharmNum ?? 1, ctx), modes = names.map(nm => ({ nm, sa: sv(ctx.C, nm) })).filter(m => m.sa);
       let pick;
-      if (modes.some(m => m.sa.p.ModeCost != null)){
+      if (ctx.src?.entwined){ pick = modes; }
+      else if (ctx.src?.escalated){ pick = E.ai(ctx.p) ? modes.slice(0, 1 + ctx.src.escalated) : await E.chooseModes(ctx.p, E.def(ctx.src.name).name, modes.map(m => clean(m.sa.p.SpellDescription || m.sa.api)), Math.min(modes.length, 1 + ctx.src.escalated)).then(ix => ix.map(i => modes[i])); }
+      else if (modes.some(m => m.sa.p.ModeCost != null)){
         const costOf = m => String(m.sa.p.ModeCost || '0');
         const ok = modes.filter(m => E.canPayMana(ctx.p, costOf(m)));
         const m0 = !ok.length ? modes[0] : E.ai(ctx.p) ? ok[ok.length - 1] : ok[await E.askOption(ctx.p, `${E.def(ctx.src.name).name}: choose a tier`, ok.map(m => `${m.sa.p.PrecostDesc || m.nm} (+${costOf(m)}) — ${clean(m.sa.p.SpellDescription || '')}`))];
