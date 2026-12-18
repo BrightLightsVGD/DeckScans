@@ -320,6 +320,7 @@ function runtime(E){
       case 'IsCommander': return !!o.isCmd || (ownerOf(o)?.cmdNames || []).includes(o.name);
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
+      case 'IsSaddled': return o.saddledTurn === E.G().turn;
       case 'cmcChosenEvenOdd': case 'cmcEvenOddChosen': { const v = E.def(o.name).mv || 0; return ctx.chosen?.parity === 'Even' ? v % 2 === 0 : v % 2 === 1; }
       case 'kicked': case 'Kicked': return (o.kicked || 0) > 0;
       case 'bargained': return !!o.bargained;
@@ -460,7 +461,7 @@ function runtime(E){
     if ((m = s.match(/^Number\$(-?\d+)/))) return +m[1];
     if ((m = s.match(/^SVar\$(\w+)/))) return amount(m[1], ctx, depth);
     // "Targeted$CardPower", "TriggeredCard$CardPower", "Remembered$CardManaCost", "Defined$..."
-    if ((m = s.match(/^(Targeted|TriggeredCard|TriggeredCardLKICopy|TriggeredAttacker|Remembered|RememberedLKI|ParentTarget|Enchanted|Equipped|Self|TriggeredSource|TriggeredObjectLKICopy|TriggeredNewCardLKICopy|ChosenCard|Imprinted)\$(\w+)/))){
+    if ((m = s.match(/^(Targeted|TriggeredCard|TriggeredCardLKICopy|TriggeredAttacker|Remembered|RememberedLKI|ParentTarget|Enchanted|Equipped|Self|TriggeredSource|TriggeredObjectLKICopy|TriggeredNewCardLKICopy|ChosenCard|ExiledWith|Imprinted|Imprinted)\$(\w+)/))){
       const list = defined(m[1], ctx);
       if (m[2] === 'Amount') return list.length;
       return list.reduce((a, o) => a + cardNum(o, m[2]), 0);
@@ -631,7 +632,8 @@ function runtime(E){
         case 'TriggeredSourceController': if (t.source) out.push(ctrlOf(t.source)); break;
         case 'TriggeredSpellAbility': case 'TriggeredSourceSA': if (t.card) out.push(t.card); break;
         case 'TopOfLibrary': if (ctx.p.lib[0]) out.push(ctx.p.lib[0]); break;
-        case 'ImprintedController': case 'ExiledWithSource': case 'Exiled': out.push(...(ctx.imprinted || [])); break;
+        case 'ImprintedController': case 'Exiled': out.push(...(ctx.imprinted || [])); break;
+        case 'ExiledWithSource': { const sp = ctx.srcPerm && (E.findPerm(ctx.srcPerm.uid) || ctx.srcPerm); out.push(...(ctx.imprinted || []), ...((sp && sp.exiledWith) || [])); break; }
         case 'AttachedBy': { const ms = E.allPerms().filter(a => a.attachedTo === (ctx.srcPerm || ctx.src)?.uid); out.push(...ms); break; }
         case 'ParentTargetedController': out.push(...(ctx.parentTgts || []).map(o => isPlayer(o) ? o : ctrlOf(o))); break;
         case 'CardOwner': if (self) out.push(ownerOf(self)); break;
@@ -753,6 +755,7 @@ function runtime(E){
     if (p.Condition === 'Kicked') return (ctx.src?.kicked || 0) > 0;
     if (p.Condition === 'Blessing' || p.ConditionBlessing === 'True'){ const me = ctx.p; if (!(me.blessing || me.bf.length >= 10)) return false; me.blessing = true; }
     if (p.Condition === 'MaxSpeed' && (ctx.p.speed || 0) < 4) return false;
+    if (p.Condition === 'EnduringStory' || p.EnduringStory != null){ const me = ctx.p; if (!me.enduring && me.bf.filter(o => { const d = E.def(o.name); return d.artifact || d.legendary || d.saga; }).length >= 3 && me.bf.some(o => (E.def(o.name).rules?.kw || []).includes('storied') || E.def(o.name).rules?.storied)) me.enduring = true; const want = p.EnduringStory != null ? p.EnduringStory === 'True' : true; if (!!me.enduring !== want) return false; }
     if (/^Kicked (\d)$/.test(p.Condition || '')) return (ctx.src?.kicked || 0) >= +p.Condition.slice(-1);
     if (p.Condition === 'NotKicked') return !(ctx.src?.kicked);
     return true;
@@ -1399,6 +1402,22 @@ function runtime(E){
       }
       for (const o of targets.filter(o => !isPlayer(o))) await E.putSticker?.(ctx.p, o, p.Kind || null);
     },
+    async Meld(p, ctx){
+      const q = ctx.p, a = q.bf.find(o => E.def(o.name).name === p.Primary || o.name.split('§')[0] === p.Primary), b = q.bf.find(o => E.def(o.name).name === p.Secondary || o.name.split('§')[0] === p.Secondary);
+      if (!a || !b || a.owner !== q.i || b.owner !== q.i) return;
+      const ca = { uid: a.uid, name: a.name.split('§')[0] }, cb = { uid: b.uid, name: b.name.split('§')[0] };
+      E.leave(a, 'ex'); E.leave(b, 'ex');
+      for (const c of [ca, cb]){ const i = q.ex.findIndex(x => x.uid === c.uid); if (i >= 0) q.ex.splice(i, 1); }
+      const m = E.enterBattlefield(q, { uid: ca.uid, name: ca.name + '§1' }, {}); m.pile = [cb, ca];
+      E.log(`✨ ${E.def(ca.name).name} and ${E.def(cb.name).name} meld into ${p.Name || E.def(m.name).name}`, q.i);
+      await E.afterEnter(m);
+    },
+    async ChangeCombatants(p, ctx){
+      const list = (ctx.tgts?.length ? ctx.tgts : defined(p.Defined || 'Targeted', ctx)).filter(o => isPerm(o) && o.attacking != null);
+      for (const o of list){ const foes = E.G().players.filter(q => !q.lost && q !== ctrlOf(o) && q.i !== o.attacking); if (!foes.length) continue; const q = E.ai(ctx.p) ? foes.sort((a, b) => a.life - b.life)[0] : ((await E.askTarget(ctx.p, [], foes, `${E.def(o.name).name} attacks which player instead?`, true))?.player); if (q){ o.attacking = q.i; o.redirectTo = q.i; E.log(`${E.def(o.name).name} now attacks ${q.name}`, ctx.p.i); } }
+    },
+    async EndCombatPhase(p, ctx){ E.G().endCombat = true; E.G().stack = []; E.log('Combat ends', ctx.p.i); },
+    async GameDrawn(p, ctx){ const G = E.G(); G.over = true; G.winner = null; E.log('🤝 The game is a draw', ctx.p.i); },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
       for (const q of who){ q.rad = (q.rad || 0) + amount(p.Num ?? 1, ctx); E.log(`☢️ ${q.name} gets ${amount(p.Num ?? 1, ctx)} rad counters`, q.i); }
@@ -1498,15 +1517,15 @@ function runtime(E){
     async RemoveFromCombat(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ delete o.attacking; delete o.blocking; o.removedFromCombat = true; } },
     async RemoveCounterAll(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of E.allPerms().filter(o => valid(p.ValidCards || 'Card', o, ctx))) E.addCounter(o, type, -999); },
     async AddOrRemoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, ctrlOf(o) === ctx.p ? 1 : -1); },
-    async ChangeText(){}, async Meld(){}, async ControlPlayer(){}, async ChangeCombatants(){},
+    async ChangeText(){}, async ControlPlayer(){}, 
     async UnlockDoor(){}, async BidLife(){},
     async Spellbook(){},  async RunChaos(){}, 
     async Subgame(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
     async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + RNG.id(), name: n }); },
-    async Camouflage(){}, async Collect(){}, async Forage(p, ctx){ const q = ctx.p; if (q.gy.length >= 3) q.ex.push(...q.gy.splice(0, 3)); },
+    async Camouflage(){}, async Collect(){}, async Forage(p, ctx){ const q = ctx.p; E.event("forage", { player: q }); if (q.gy.length >= 3) q.ex.push(...q.gy.splice(0, 3)); },
     async Harness(){}, async Offspring(){}, async PlayLandVariant(){}, async ClassLevelUp(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2) s2.classLevel = (s2.classLevel || 1) + 1; },
     async Suspect(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ o.suspected = true; (o.perm ||= []).push({ p:0, tg:0, kw:['menace', 'cantblock'] }); } },
-    async Saddle(){}, async Crew(){}, async ActivateAbility(){}, async EndCombatPhase(){}, async ReorderZone(){}, async GameDrawn(){}, async ChangeX(){}, async SwitchBlock(){}, async Block(){},
+    async Saddle(){}, async Crew(){}, async ActivateAbility(){}, async ReorderZone(){}, async ChangeX(){}, async SwitchBlock(){}, async Block(){},
     async SkipTurn(p, ctx){ for (const q of defined(p.Defined || 'You', ctx).filter(isPlayer)) q.skipTurns = (q.skipTurns || 0) + amount(p.NumTurns ?? 1, ctx); },
     async EndOfTurn(){ E.G().endTurnNow = true; }, async EndTurn(){ E.G().endTurnNow = true; },
     async DigMultiple(p, ctx){ return API.Dig(Object.assign({}, p, { ChangeNum: p.ChangeNum || 'All', DestinationZone: p.DestinationZone || 'Hand' }), ctx); },
@@ -1784,6 +1803,15 @@ function runtime(E){
       case 'PlanarDice': return ev.type === 'planarDie' && (!T.Result || T.Result === ev.result);
       case 'SetInMotion': return ev.type === 'setInMotion' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
       case 'Abandoned': return ev.type === 'abandoned' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
+      case 'Evolved': return ev.type === 'evolve' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'BecomeRenowned': return ev.type === 'renown' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'CollectEvidence': return ev.type === 'evidence' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'BecomesPlotted': return ev.type === 'plot' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'Championed': return ev.type === 'champion' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'Enlisted': return ev.type === 'enlist' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'Saddled': case 'BecomesSaddled': return ev.type === 'saddle' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'Trains': return ev.type === 'train' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'Forage': return ev.type === 'forage' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
       case 'Clashed': return ev.type === 'clash' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.Won == null || String(ev.won) === String(T.Won).toLowerCase());
       case 'FlippedCoin': return ev.type === 'flipcoin' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.ValidResult == null || (T.ValidResult === 'Win') === !!ev.won);
       case 'ManaExpend': return ev.type === 'expend' && ev.amount === +T.Amount && (!T.Player || vmatch(T.Player, ev.player, ctx));

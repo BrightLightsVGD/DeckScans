@@ -197,6 +197,14 @@ function forgeRules(C, name){
     if (low === 'gravestorm') r.gravestorm = true;
     const rest = k.slice(k.indexOf(':') + 1);
     if (low === 'ninjutsu' || low === 'commander ninjutsu') r.ninjutsu = rest;
+    if (low === 'sneak') r.sneak = rest;
+    if (low === 'beam me up') r.beamMeUp = rest;
+    if (low === 'craft') r.craft = rest;
+    if (low === 'saddle') r.saddle = +a1 || 1;
+    if (low === 'mustbeblockedbyall') r.lure = true;
+    if (low === 'decayed') r.decayed = true;
+    if (low === 'fortify') r.fortify = rest;
+    if (low === 'storied') r.storied = true;
     if (low === 'spree') r.spree = true;
     if (low === 'splice') r.splice = { onto: a1, cost: a2 };
     if (low === 'fuse') r.fuse = true;
@@ -271,6 +279,9 @@ function forgeRules(C, name){
   // enters tapped (replacement that taps the card as it enters)
   for (const R2 of C.R){ const w = F.sv(C, R2.ReplaceWith); if (R2.Event === 'Moved' && /Battlefield/.test(R2.Destination || '') && w && w.api === 'Tap') r.etbTapped = w.p.UnlessCost ? 'unless' : (R2.IsPresent || R2.CheckSVar || R2.Condition || w.p.ConditionPresent) ? 'cond' : true; }
   if (r.crew) r.acts.push({ cost: { mana: 0, colors: [] }, crew: r.crew, text: `Crew ${r.crew}` });
+  if (r.saddle) r.acts.push({ cost: { mana: 0, colors: [] }, saddle: r.saddle, text: `Saddle ${r.saddle}`, sorcery: true });
+  if (r.craft){ const k = parseForgeCost(r.craft.replace(/ExileCtrlOrGrave<[^>]*>/, '').replace(/\bXMin\d+\b|\bX\b/g, '').replace(/\s+/g, ' ').trim()); const em = r.craft.match(/ExileCtrlOrGrave<(\d+|X)\/([^/>]+)/); if (k) r.acts.push({ cost: k, craft: em ? { n: +em[1] || 1, valid: em[2].replace(/;/g, ',') } : { n: 1, valid: 'Permanent.Other' }, text: `Craft (${r.craft.replace(/ExileCtrlOrGrave<[^>]*>/, 'exile materials').replace(/\bXMin\d+\b/g, '').replace(/\s+/g, ' ').trim()})`, sorcery: true }); }
+  if (r.fortify){ const k = parseForgeCost(r.fortify); if (k) r.acts.push({ cost: k, fortify: true, text: `Fortify ${r.fortify}`, sorcery: true }); }
   if (r.outlast){ const c = parseForgeCost(r.outlast + ' T'); if (c) r.acts.push({ cost: c, outlast: true, text: `Outlast ${r.outlast}`, sorcery: true }); }
   if (r.reconfigure){ const c = parseForgeCost(r.reconfigure); if (c) r.acts.push({ cost: c, reconfigure: true, text: `Reconfigure ${r.reconfigure}`, sorcery: true }); }
   if (r.levelUp) r.acts.push({ cost: parseForgeCost(r.levelUp), levelUp: true, text: `Level up (${r.levelUp})`, sorcery: true });
@@ -829,7 +840,7 @@ async function keywordEtb({ kwEtb, m, p, n, h }){
   if (!findPerm(m.uid)) return;
   if (kwEtb === 'equipToken'){ const [t] = await FR.makeTokens(arguments[0].script, 1, p, { p, remembered: [] }); if (t){ m.attachedTo = t.uid; log(`${nm(m.name)} attaches to ${nm(t.name)}`, p.i); } return; }
   if (kwEtb === 'backup'){ const r0 = def(m.name).rules.backup; const pool = p.bf.filter(isCreature); if (!pool.length) return; const t = ai(p) ? (pool.filter(o => o !== m).sort((a, b) => threat(b) - threat(a))[0] || m) : ((await askTarget(p, pool, [], `Backup ${r0.n}: put counters on target creature`, false))?.perm || m); addCounter(t, 'P1P1', r0.n); if (t !== m && r0.svar){ const sa = F.sv(def(m.name).forge, r0.svar); if (sa) await FR.run(sa, { C: def(m.name).forge, src: m, srcPerm: m, p, tgts: [t], remembered: [], chosen: {}, backupTarget: t }); } return; }
-  if (kwEtb === 'champion'){ const want = def(m.name).rules.champion; const pool = p.bf.filter(o => o !== m && FR.valid(want.includes('.') ? want : (want === 'Creature' ? 'Creature' : 'Card.' + want + ',' + want), o, { p, remembered: [] })); const t = !pool.length ? null : ai(p) ? pool.sort((a, b) => threat(a) - threat(b))[0] : (await askTarget(p, pool, [], `Champion a ${want} (or sacrifice ${nm(m.name)})`, true))?.perm; if (!t){ toGrave(m, 'is sacrificed (champion)', true); return; } leave(t, 'ex'); m.championed = { uid: t.uid, owner: t.owner }; log(`${nm(m.name)} champions ${nm(t.name)}`, p.i); return; }
+  if (kwEtb === 'champion'){ const want = def(m.name).rules.champion; const pool = p.bf.filter(o => o !== m && FR.valid(want.includes('.') ? want : (want === 'Creature' ? 'Creature' : 'Card.' + want + ',' + want), o, { p, remembered: [] })); const t = !pool.length ? null : ai(p) ? pool.sort((a, b) => threat(a) - threat(b))[0] : (await askTarget(p, pool, [], `Champion a ${want} (or sacrifice ${nm(m.name)})`, true))?.perm; if (!t){ toGrave(m, 'is sacrificed (champion)', true); return; } leave(t, 'ex'); m.championed = { uid: t.uid, owner: t.owner }; log(`${nm(m.name)} champions ${nm(t.name)}`, p.i); event('champion', { card: m, player: p }); return; }
   if (kwEtb === 'hideaway'){ const n = def(m.name).rules.hideaway, top = p.lib.splice(0, n); if (!top.length) return; const pick = ai(p) ? top.slice().sort((a, b) => (def(b.name).mv || 0) - (def(a.name).mv || 0))[0] : (await askCard(p, top, `Hideaway: exile one face down`, false)) || top[0]; p.ex.push(pick); m.exiledWith = [pick]; p.lib.push(...RNG.shuffle(top.filter(c => c !== pick))); log(`${p.name} hides a card under ${nm(m.name)}`, p.i); return; }
   if (kwEtb === 'enterChoice'){
     const r0 = def(m.name).rules;
@@ -1396,6 +1407,7 @@ function canBlock(b, a){
   const sb = stats(b), sa = stats(a);
   if (b.tapped || !isCreature(b) || sb.kw.has('pacified') || sb.kw.has('cantblock')) return false;
   if (b.unleashed && (b.ctr || 0) > 0) return false;
+  if (def(b.name).rules.decayed) return false;
   if (sa.kw.has('unblockable')) return false;
   if (isBearer(a) && (ctrlOf(a).ring.level >= 1) && sb.p > sa.p) return false;   // the Ring: can't be blocked by greater power
   const ra = def(a.name).rules, rb = def(b.name).rules;
@@ -1431,11 +1443,11 @@ async function combat(p, attackers){
     const ra = def(a.m.name).rules, others = attackers.filter(x => x !== a);
     if (ra.battleCry) for (const o of others) o.m.eot.push({ p: 1, tg: 0, kw: [] });
     if (ra.melee){ const n = new Set(attackers.map(x => x.to)).size; a.m.eot.push({ p: n, tg: n, kw: [] }); }
-    if (ra.training && others.some(o => stats(o.m).p > stats(a.m).p)) addCounter(a.m, 'P1P1', 1);
+    if (ra.training && others.some(o => stats(o.m).p > stats(a.m).p)){ addCounter(a.m, 'P1P1', 1); event('train', { card: a.m }); }
     if (ra.mentor){ const t = others.filter(o => stats(o.m).p < stats(a.m).p).sort((x, y) => threat(y.m) - threat(x.m))[0]; if (t) addCounter(t.m, 'P1P1', 1); }
     if (ra.dethrone){ const top = Math.max(...alive().map(q => q.life)); if (P(a.to).life >= top) addCounter(a.m, 'P1P1', 1); }
     if (ra.provoke){ const pool = P(a.to).bf.filter(o => isCreature(o)); const t = pool.sort((x, y) => threat(x) - threat(y))[0]; if (t){ t.tapped = false; t.mustBlock = { turn: G.turn, attacker: a.m.uid }; log(`${nm(a.m.name)} provokes ${nm(t.name)}`, p.i); } }
-    if (ra.enlist){ const pool = p.bf.filter(o => isCreature(o) && !o.tapped && !o.sick && !attackers.some(x => x.m === o) && stats(o).p > 0); const t = pool.sort((x, y) => stats(y).p - stats(x).p)[0]; if (t && (ai(p) ? true : await askYes(p, `Enlist ${nm(t.name)} to add its power to ${nm(a.m.name)}?`))){ t.tapped = true; a.m.eot.push({ p: stats(t).p, tg: 0, kw: [] }); log(`${nm(a.m.name)} enlists ${nm(t.name)}`, p.i); } }
+    if (ra.enlist){ const pool = p.bf.filter(o => isCreature(o) && !o.tapped && !o.sick && !attackers.some(x => x.m === o) && stats(o).p > 0); const t = pool.sort((x, y) => stats(y).p - stats(x).p)[0]; if (t && (ai(p) ? true : await askYes(p, `Enlist ${nm(t.name)} to add its power to ${nm(a.m.name)}?`))){ t.tapped = true; a.m.eot.push({ p: stats(t).p, tg: 0, kw: [] }); log(`${nm(a.m.name)} enlists ${nm(t.name)}`, p.i); event('enlist', { card: a.m, player: p }); } }
   }
   // exalted: a creature attacking alone gets +1/+1 for each exalted instance
   if (attackers.length === 1){ const n = p.bf.reduce((s, o) => s + (def(o.name).rules.exalted || 0), 0); if (n){ attackers[0].m.eot.push({ p: n, tg: n, kw: [] }); log(`Exalted +${n}/+${n}`, p.i); } }
@@ -1450,6 +1462,8 @@ async function combat(p, attackers){
     const q = P(+to); if (q.lost) continue;
     const live = ms.filter(m => findPerm(m.uid));
     const res = ai(q) ? botBlocks(q, live) : await askBlocks(q, live);
+    // lure: all creatures able to block this one do so
+    for (const a of live.filter(x => def(x.name).rules.lure)) for (const b of q.bf.filter(o => isCreature(o) && !o.tapped && canBlock(o, a))){ if ([...res.values()].some(l => l.includes(b))) continue; res.set(a.uid, [...(res.get(a.uid) || []), b]); }
     // creatures that must block do so if able
     for (const b of q.bf.filter(o => o.mustBlock && o.mustBlock.turn === G.turn && isCreature(o) && !o.tapped)){
       if ([...res.values()].some(l => l.includes(b))) continue;
@@ -1474,6 +1488,21 @@ async function combat(p, attackers){
     log(`🥷 ${p.name} ninjutsus ${nm(c.name)} in`, p.i);
     await runTriggers();
   }
+  // sneak: cast for the sneak cost by returning an unblocked attacker; creatures enter tapped and attacking
+  for (const c of p.hand.slice()){
+    const sk = def(c.name).rules.sneak; if (!sk) continue;
+    const unb = attackers.filter(a => findPerm(a.m.uid) && !(blocks.get(a.m.uid) || []).length);
+    const k = parseCost(forgeCostToStr(manaPart(sk))); if (!unb.length || !k || !planPayment(p, k, 0)) continue;
+    const pickA = ai(p) ? (cardScore(p, c) > 4 ? unb.sort((x, y) => threat(x.m) - threat(y.m))[0] : null) : await (async () => { if (!(await askYes(p, `Sneak ${nm(c.name)} (${sk})?`))) return null; const r = await askTarget(p, unb.map(u => u.m), [], 'Return which unblocked attacker?', true); return r?.perm ? unb.find(u => u.m === r.perm) : null; })();
+    if (!pickA) continue;
+    const to = pickA.to; leave(pickA.m, 'hand');
+    c.altCost = sk; c.altExtra = extraPart(sk);
+    const isCre = def(c.name).creature;
+    const ok = await cast(p, c, false);
+    if (ok && isCre){ const nm2 = findPerm(c.uid); if (nm2){ nm2.tapped = true; nm2.attacking = to; pickA.m = nm2; } }
+    else attackers.splice(attackers.indexOf(pickA), 1);
+    log(`🥷 ${p.name} sneaks ${nm(c.name)}`, p.i);
+  }
   // flanking, bushido, afflict, rampage
   for (const [au, bl] of blocks){ const a = findPerm(au); if (!a || !bl.length) continue; const ra = def(a.name).rules;
     if (ra.afflict){ const dq = ctrlOf(bl[0]); loseLife(dq, ra.afflict); log(`${nm(a.name)}: afflict ${ra.afflict}`, p.i); }
@@ -1484,6 +1513,7 @@ async function combat(p, attackers){
   checkState();
   for (const a of attackers){ const bl = blocks.get(a.m.uid) || []; if (bl.length) a.m.wasBlocked = true; event(bl.length ? 'blocked' : 'unblocked', { card: a.m, player: p }); for (const b of bl) event('blockedBy', { card: a.m, blocker: b, player: p }); }
   await runTriggers();
+  if (G.endCombat){ for (const a of attackers) delete a.m.attacking; for (const bl of blocks.values()) for (const b of bl) delete b.blocking; G.endCombat = false; return; }
   // damage: first strike step then regular
   const anyFirst = attackers.some(a => has(a.m, 'first strike') || has(a.m, 'double strike')) || [...blocks.values()].flat().some(b => has(b, 'first strike') || has(b, 'double strike'));
   const hitPlayers = new Set();
@@ -1491,6 +1521,7 @@ async function combat(p, attackers){
     const strikes = m => { const k = stats(m).kw; return step === 'first' ? (k.has('first strike') || k.has('double strike')) : (!k.has('first strike') || k.has('double strike')); };
     for (const a of attackers){
       const m = a.m; if (!findPerm(m.uid) || m.removedFromCombat) continue;
+      if (m.redirectTo != null){ a.to = m.redirectTo; delete m.redirectTo; }
       const bl = (blocks.get(m.uid) || []).filter(b => findPerm(b.uid) && !b.removedFromCombat);
       const s = stats(m);
       const power = x => { const st = stats(x); return st.kw.has('nocombatdamage') ? 0 : st.kw.has('dmgbytoughness') ? st.t : st.p; };
@@ -1521,6 +1552,8 @@ async function combat(p, attackers){
   for (const a of attackers) if (isBearer(a.m) && p.ring.level >= 3) for (const b of (blocks.get(a.m.uid) || [])) if (findPerm(b.uid)) toGrave(b, 'is sacrificed (the Ring)', true);
   for (const a of attackers) delete a.m.attacking;
   for (const a of attackers) if (a.m.exileAfterCombat && findPerm(a.m.uid)) leave(a.m, 'ex');
+  for (const a of attackers) if (def(a.m.name).rules.decayed && findPerm(a.m.uid)) toGrave(a.m, 'is sacrificed (decayed)', true);
+  G.endCombat = false;
   for (const bl of blocks.values()) for (const b of bl) delete b.blocking;
   await runTriggers();
   checkState();
@@ -2003,6 +2036,7 @@ function gyCasts(c){
   if (r.jumpstart) out.push({ label: 'jump-start', cost: (mana + ' Discard<1/Card>').trim(), after: 'exile' });
   if (r.retrace) out.push({ label: 'retrace', cost: (mana + ' Discard<1/Land>').trim(), after: null });
   if (r.harmonize) out.push({ label: 'harmonize', cost: r.harmonize, after: 'exile' });
+  if (r.beamMeUp) out.push({ label: 'beam me up', cost: r.beamMeUp + ' Return<1/Creature>', after: 'exile' });
   if (r.mayhem && c.discardedTurn === G.turn) out.push({ label: 'mayhem', cost: r.mayhem, after: null });
   if (r.disturb) out.push({ label: 'disturb', cost: r.disturb, after: 'exile', back: true });
   return out;
@@ -2077,6 +2111,24 @@ async function useAbility(p, m, a){
     const paid0 = await payAbility(p, m, a.cost); if (!paid0) return false;
     m.attachedTo = t.uid; m.reconfigured = true; log(`${p.name} attaches ${nm(m.name)} to ${nm(t.name)}`, p.i); return true;
   }
+  if (a.saddle){
+    const pool = p.bf.filter(o => o !== m && isCreature(o) && !o.tapped); let chosen = [], sum = 0;
+    if (ai(p)){ for (const o of pool.sort((x, y) => stats(x).p - stats(y).p)){ if (sum >= a.saddle) break; chosen.push(o); sum += stats(o).p; } if (sum < a.saddle) return false; }
+    else while (sum < a.saddle){ const r0 = await askTarget(p, pool.filter(o => !chosen.includes(o)), [], `Saddle ${a.saddle}: tap creatures (power so far ${sum})`, true); if (!r0?.perm) return false; chosen.push(r0.perm); sum += stats(r0.perm).p; }
+    chosen.forEach(o => o.tapped = true); m.saddledTurn = G.turn; log(`${p.name} saddles ${nm(m.name)}`, p.i); event('saddle', { card: m, player: p }); await runTriggers(); return true;
+  }
+  if (a.craft){
+    const ctx0 = { p, src: m, srcPerm: m, remembered: [] }, pool = [...p.bf.filter(o => o !== m), ...p.gy].filter(o => FR.valid(a.craft.valid, o, ctx0));
+    if (pool.length < a.craft.n) return false;
+    const paid0 = await payAbility(p, m, a.cost); if (!paid0) return false;
+    const mats = [];
+    for (let i = 0; i < a.craft.n; i++){ const left = pool.filter(o => !mats.includes(o)); const o = ai(p) ? left.sort((x, y) => (def(x.name).mv || 0) - (def(y.name).mv || 0))[0] : (await askCard(p, left, `Craft: exile material ${i + 1}/${a.craft.n}`, false)) || left[0]; mats.push(o); }
+    for (const o of mats){ if (findPerm(o.uid)) leave(o, 'ex'); else { p.gy.splice(p.gy.indexOf(o), 1); p.ex.push(o); } }
+    const base = m.name.split('§')[0]; leave(m, 'ex'); const i = p.ex.findIndex(c => c.uid === m.uid); const c = i >= 0 ? p.ex.splice(i, 1)[0] : { uid: m.uid, name: base };
+    const nm2 = enterBattlefield(p, { uid: c.uid, name: base + '§1' }, {}); nm2.exiledWith = mats.map(o => ({ uid: o.uid, name: o.name.split('§')[0] })); nm2.craftedPower = mats.reduce((t, o) => t + (def(o.name).p || 0), 0);
+    log(`🔨 ${p.name} crafts ${nm(nm2.name)}`, p.i); await afterEnter(nm2); return true;
+  }
+  if (a.fortify){ const pool = p.bf.filter(o => def(o.name).land); const t = ai(p) ? pool[0] : (await askTarget(p, pool, [], `Fortify: attach ${nm(m.name)} to a land`, true))?.perm; if (!t) return false; const paid0 = await payAbility(p, m, a.cost); if (!paid0) return false; m.attachedTo = t.uid; log(`${nm(m.name)} fortifies ${nm(t.name)}`, p.i); return true; }
   if (a.outlast){ const paid0 = await payAbility(p, m, a.cost); if (!paid0) return false; addCounter(m, 'P1P1', 1); log(`${nm(m.name)} outlasts`, p.i); await runTriggers(); return true; }
   if (a.zone && a.zone !== 'Battlefield') return false;
   const paid = await payAbility(p, m, a.cost);
