@@ -521,6 +521,7 @@ function runtime(E){
       case 'PromisedGift': return ctx.src?.giftTo != null ? 1 : 0;
       case 'YourSpeed': case 'Speed': return me.speed || 0;
       case 'Devoured': return ctx.src?.devoured || 0;
+      case 'CardStickers': return (ctx.src?.stickers || []).length;
       case 'CardIntensity': return (E.G().intensity || {})[ctx.src?.uid] || 0;
       case 'YourCountersExperience': return (me.pc || {}).EXPERIENCE || 0;
       case 'YourCountersRad': return me.rad || 0;
@@ -1386,6 +1387,18 @@ function runtime(E){
     async RollPlanarDice(p, ctx){ await E.planarRoll?.(ctx.p, true); },
     async SetInMotion(p, ctx){ await E.setInMotion?.(ctx.p); },
     async Abandon(p, ctx){ await E.abandon?.(ctx.src); },
+    async OpenAttraction(p, ctx){ await E.openAttraction?.(ctx.p); },
+    async PutSticker(p, ctx){
+      let targets = p.Defined ? defined(p.Defined, ctx) : [];
+      if (!targets.length && p.Choices){
+        const zone = p.ChoiceZone || 'Battlefield';
+        const pool = (zone === 'Graveyard' ? ctx.p.gy : E.allPerms()).filter(o => valid(p.Choices, o, ctx));
+        if (!pool.length) return;
+        const t = E.ai(ctx.p) ? pool.sort((a, b) => E.threat(b) - E.threat(a))[0] : (zone === 'Graveyard' ? await E.askCard(ctx.p, pool, p.ChoiceTitle || 'Put a sticker on', p.Optional === 'True') : (await E.askTarget(ctx.p, pool, [], p.ChoiceTitle || 'Put a sticker on', p.Optional === 'True'))?.perm);
+        if (t) targets = [t];
+      }
+      for (const o of targets.filter(o => !isPlayer(o))) await E.putSticker?.(ctx.p, o, p.Kind || null);
+    },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
       for (const q of who){ q.rad = (q.rad || 0) + amount(p.Num ?? 1, ctx); E.log(`☢️ ${q.name} gets ${amount(p.Num ?? 1, ctx)} rad counters`, q.i); }
@@ -1485,7 +1498,7 @@ function runtime(E){
     async RemoveFromCombat(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ delete o.attacking; delete o.blocking; o.removedFromCombat = true; } },
     async RemoveCounterAll(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of E.allPerms().filter(o => valid(p.ValidCards || 'Card', o, ctx))) E.addCounter(o, type, -999); },
     async AddOrRemoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, ctrlOf(o) === ctx.p ? 1 : -1); },
-    async PutSticker(){}, async OpenAttraction(){}, async ChangeText(){}, async Meld(){}, async ControlPlayer(){}, async ChangeCombatants(){},
+    async ChangeText(){}, async Meld(){}, async ControlPlayer(){}, async ChangeCombatants(){},
     async UnlockDoor(){}, async BidLife(){},
     async Spellbook(){},  async RunChaos(){}, 
     async Subgame(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
@@ -1798,7 +1811,14 @@ function runtime(E){
         return true;
       }
       case 'Cycled': return ev.type === 'cycled' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
-      case 'RolledDie': case 'RolledDieOnce': return ev.type === 'rolldie' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'RolledDie': case 'RolledDieOnce': {
+        if (ev.type !== 'rolldie' || (T.ValidPlayer && !vmatch(T.ValidPlayer, ev.player, ctx))) return false;
+        if (T.RolledToVisitAttractions === 'True' && !ev.visit) return false;
+        if (T.ValidResult){ const mm = String(T.ValidResult).match(/^(LE|GE|EQ|LT|GT)?(\d+)$/); if (mm && !cmp(ev.amount, mm[1] || 'EQ', +mm[2])) return false; }
+        return true;
+      }
+      case 'VisitAttraction': return ev.type === 'visit' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'StickerPlaced': return ev.type === 'sticker' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
       case 'Transformed': return ev.type === 'transformed' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       default: return false;
     }
@@ -1816,6 +1836,7 @@ function runtime(E){
         const C = E.def(m.name).forge; if (!C) continue;
         const Ts = C.T.slice();
         if (m.classLevel > 1) for (const k of C.K){ const mm = k.match(/^Class:(\d+):[^:]*:(.*)$/); if (!mm || +mm[1] > m.classLevel) continue; const at = mm[2].match(/AddTrigger\$ ?(.+)/); if (at) for (const nmT of at[1].split('&').map(x => x.trim())) if (C.svars[nmT]) Ts.push(parseParams(C.svars[nmT]).p); }
+        for (const x of m.extraTrigs || []){ const ctx2 = { C: x.C, src: m, srcPerm: m, p: q, remembered: [], chosen: {} }; if (trigMatches(x.T, ev, { zone: 'Battlefield' }, ctx2)) out.push({ T: x.T, C: x.C, ctx: ctx2 }); }
         for (const T of Ts){ if (T.Static === 'True' || (T.ClassLevel && +T.ClassLevel > (m.classLevel || 1))) continue; const ctx = { C, src:m, srcPerm:m, p:q, remembered:[], chosen:{ type: m.chosenType, name: m.namedCard } }; if (trigMatches(T, ev, { zone:'Battlefield' }, ctx)) out.push({ T, C, ctx }); }
         // keywords that act like triggers
         if (ev.type === 'attack' && ev.card === m){

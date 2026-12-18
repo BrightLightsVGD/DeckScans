@@ -2085,7 +2085,7 @@ async function useAbility(p, m, a){
   event('ability', { card: m, player: p });
   if (a.levelUp){ addCounter(m, 'LEVEL', 1); log(`${d.name} levels up (${(m.cn || {}).LEVEL})`, p.i); await runTriggers(); return true; }
   if (a.classLevel){ if (a.classLevel !== (m.classLevel || 1) + 1){ log(`${d.name}: level up one step at a time`, p.i); return false; } m.classLevel = a.classLevel; log(`${d.name} reaches level ${a.classLevel}`, p.i); await runTriggers(); return true; }
-  if (a.forge) await FR.run(a.sa, { C: d.forge, src: m, srcPerm: m, p, remembered: [], chosen: {}, x: paid.x });
+  if (a.forge) await FR.run(a.sa, { C: a.C || d.forge, src: m, srcPerm: m, p, remembered: [], chosen: {}, x: paid.x });
   else await resolve(p, a.effects, m, { name: d.name });
   await runTriggers(); checkState();
   return true;
@@ -2203,9 +2203,9 @@ async function botInstants(p){
    Turn loop
    --------------------------------------------------------------------- */
 async function setupFormats(){
-  if (!G.planechase && G.archenemy == null) return;
   let ex = null; try { ex = await (await fetch('forge/extras.json')).json(); } catch {}
   if (!ex) return;
+  await setupUnfinity(ex);
   if (G.planechase){
     const deck = RNG.shuffle([...ex.planes]).slice(0, 18).concat(RNG.shuffle([...ex.phenomena]).slice(0, 2));
     RNG.shuffle(deck);
@@ -2224,6 +2224,65 @@ async function setupFormats(){
     log(`😈 ${a.name} is the Archenemy`, a.i);
   }
   await runTriggers();
+}
+/* ---- Unfinity: Attractions, stickers, tickets ---- */
+const UN_RX = /OpenAttraction|VisitAttraction|PutSticker|StickerSheet|TICKET|RolledToVisitAttractions/;
+async function setupUnfinity(ex){
+  for (const p of G.players){
+    const uses = [...p.lib, ...p.hand, ...p.cz].some(c => { const f = def(c.name).forge; return f && UN_RX.test(JSON.stringify([f.A, f.T, f.K, f.svars])); });
+    if (!uses) continue;
+    const at = RNG.shuffle([...ex.attractions]).slice(0, 10);
+    p.attractionDeck = at.map(a => ({ name: a.n, lights: RNG.pick(a.l) }));
+    const sheets = RNG.shuffle([...ex.stickers]).slice(0, 3);
+    try { await DS.ensureCards([...at.map(a => a.n), ...sheets]); await F.load([...at.map(a => a.n), ...sheets]); } catch {}
+    p.stickers = [];
+    for (const sn of sheets){ const C = def(sn).forge; if (!C) continue; const k = (C.K.find(x => x.startsWith('StickerSheet:')) || '').slice(13).split(','); for (const v of k){ const raw = C.svars[v]; if (!raw) continue; const pp = F.parseParams('X | ' + raw).p; p.stickers.push({ sheet: sn, id: v, kind: pp.Kind, word: pp.Word, tickets: +pp.Tickets || 0, power: pp.Power, toughness: pp.Toughness, text: pp.Text || '', ability: pp.Ability, triggers: pp.Triggers, C }); } }
+    log(`🎪 ${p.name} brings an Attraction deck and 3 sticker sheets`, p.i);
+  }
+}
+async function openAttraction(p){
+  if (!p.attractionDeck?.length){ log(`${p.name} has no Attraction deck`, p.i); return; }
+  const a = p.attractionDeck.shift();
+  const m = enterBattlefield(p, { name: a.name }, {}); m.lights = a.lights;
+  log(`🎡 ${p.name} opens ${nm(a.name)} (lights ${a.lights.join(', ')})`, p.i);
+  await runTriggers();
+}
+async function rollToVisit(p){
+  const ats = p.bf.filter(m => (def(m.name).sub || []).includes('Attraction') || (def(m.name).forge?.types || []).includes('Attraction'));
+  if (!ats.length) return;
+  const [r] = await rollDice(p, 6, 1, 'Roll to visit your Attractions', ats.map(m => ({ lo: 0, hi: -1, text: `${nm(m.name)}: lit ${(m.lights || [6]).join(', ')}` })));
+  log(`🎲 ${p.name} rolls ${r} to visit Attractions`, p.i);
+  event('rolldie', { player: p, amount: r, visit: true });
+  for (const m of ats) if ((m.lights || [6]).includes(r)){
+    const C = def(m.name).forge, vk = (C?.K || []).find(k => k.startsWith('Visit:'));
+    const sa = vk && F.sv(C, vk.slice(6));
+    log(`🎡 Visit: ${nm(m.name)}`, p.i);
+    event('visit', { card: m, player: p });
+    if (sa) await FR.run(sa, { C, src: m, srcPerm: m, p, remembered: [], chosen: {} });
+  }
+  await runTriggers();
+}
+async function putSticker(p, o, kind){
+  if (!p.stickers?.length) return false;
+  const tix = (p.pc || {}).TICKET || 0;
+  const pool = p.stickers.filter(st => (!kind || st.kind === kind) && st.tickets <= tix);
+  if (!pool.length) return false;
+  const label = st => st.kind === 'Name' ? `Name: “${st.word}”` : st.kind === 'Art' ? 'Art sticker' : st.kind === 'PT' ? `${st.power}/${st.toughness} (${st.tickets} tickets)` : `Ability: ${st.text} (${st.tickets} tickets)`;
+  const pick = ai(p) ? pool.slice().sort((a, b) => b.tickets - a.tickets)[0] : pool[await askOption(p, `Put a sticker on ${nm(o.name)}`, pool.map(label))];
+  if (!pick) return false;
+  if (pick.tickets){ p.pc.TICKET -= pick.tickets; }
+  p.stickers.splice(p.stickers.indexOf(pick), 1);
+  (o.stickers ||= []).push({ kind: pick.kind, word: pick.word, text: pick.text });
+  if (findPerm(o.uid)){
+    if (pick.kind === 'PT') o.perm = [...(o.perm || []), { setP: +pick.power || 0, setT: +pick.toughness || 0, p: 0, tg: 0, kw: [] }];
+    if (pick.kind === 'Ability'){
+      if (pick.ability){ const sa = F.sv(pick.C, pick.ability); if (sa){ const c = parseForgeCost(sa.p.Cost || '0'); (o.extraActs ||= []).push({ cost: c, sa, text: pick.text, forge: true, C: pick.C }); } }
+      if (pick.triggers) for (const tn of String(pick.triggers).split(',')){ const raw = pick.C.svars[tn.trim()]; if (raw){ const T = F.parseParams('X | ' + raw).p; (o.extraTrigs ||= []).push({ T, C: pick.C }); } }
+    }
+  }
+  log(`🏷️ ${p.name} puts a ${pick.kind === 'PT' ? 'power/toughness' : pick.kind.toLowerCase()} sticker on ${nm(o.name)}`, p.i);
+  event('sticker', { player: p, card: o });
+  return true;
 }
 async function planeswalk(p){
   if (!G.plane) return;
@@ -2370,6 +2429,7 @@ async function takeTurn(p){
   event('phase', { phase: 'main1', player: p });
   for (const m of p.bf) if (def(m.name).saga && m.cn) forgeQueue.push({ saga: true, m, p });
   await runTriggers();
+  await rollToVisit(p);
   if (G.plane && ai(p)) await planarRoll(p);
   if (p.bot || G.autopilot) await botMain(p); else await humanPhase(p, 'main1');
   if (G.over || p.lost) return;
@@ -2466,6 +2526,7 @@ const E = {
   askCard: (p, cards, title, optional) => askCard(p, cards, title, optional),
   askYes: (p, q) => askYes(p, q),
   rollDice, flipCoin, askOption, askText, askPile, askOrder, sortTop,
+  openAttraction, putSticker,
   commandObjects: () => G ? [...(G.plane ? [Object.assign(G.plane, { ctrl: G.active })] : []), ...(G.schemes || [])] : [],
   planeswalk, planarRoll, setInMotion, abandon,
   ensureCard: async n => { try { await DS.ensureCards([n]); await F.load([n]); } catch {} },
@@ -3110,7 +3171,7 @@ async function onCz(c){
 }
 function permSheet(m){
   const d = def(m.name), mine = m.ctrl === 0, s = isCreature(m) ? stats(m) : null;
-  const acts = (d.rules.acts || []).filter(a => !a.zone || a.zone === 'Battlefield');
+  const acts = [...(d.rules.acts || []).filter(a => !a.zone || a.zone === 'Battlefield'), ...(m.extraActs || [])];
   const canAct = mine && !G.over && (myMain() || UI.wait?.type === 'instant');
   DS.sheet(`${d.img ? `<img class="bigCard" src="${esc(d.img)}" alt="">` : ''}<h2>${esc(d.name)}</h2>
     <p class="small dim">${esc(P(m.ctrl).name)} · ${esc(d.type)}${s ? ` · ${s.p}/${s.t}${m.dmg ? ` (${m.dmg} damage)` : ''}${s.kw.size ? ' · ' + [...s.kw].join(', ') : ''}` : ''}${m.tapped ? ' · tapped' : ''}</p>
@@ -3296,5 +3357,5 @@ function diceTool(back, embed){
 }
 
 // public for testing
-window.Play = { get G(){ return G; }, _: { unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, gyCasts, castFromGy, castOptions, castWithOption, gyActions, useGyAction, endTurnKeywords, upkeepKeywords, suspendCard, stationUp, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
+window.Play = { get G(){ return G; }, _: { setupUnfinity, openAttraction, rollToVisit, putSticker, unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, gyCasts, castFromGy, castOptions, castWithOption, gyActions, useGyAction, endTurnKeywords, upkeepKeywords, suspendCard, stationUp, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
 })();
