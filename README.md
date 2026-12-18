@@ -1,1 +1,11 @@
 # DeckScans
+
+Scan your Magic: The Gathering cards with your phone camera, keep track of your collection, and build Commander decks.
+
+- **Scan:** point the camera at a card and line the name up in the gold box. The name is read on your phone and matched against every card on Scryfall.
+- **Collection:** counts, filters by color, sort, export as a list or CSV.
+- **Decks:** commander (with partners/backgrounds), 100-card / singleton / color identity / banned checks, mana curve, and export for Moxfield, Arena, Archidekt and MTGO.
+- **Backup:** everything is saved in your browser. Use Collection → Export / backup to save a backup file.
+
+Card data and images come from [Scryfall](https://scryfall.com). Text reading uses [Tesseract.js](https://github.com/naptha/tesseract.js).
+DeckScans is unofficial Fan Content. Not approved or endorsed by Wizards of the Coast.

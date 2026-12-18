@@ -1,0 +1,1138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DeckScans</title>
+<meta name="description" content="Scan your Magic: The Gathering cards with your phone camera, track your collection and build Commander decks.">
+<meta name="theme-color" content="#14121f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DeckScans">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ===== Theme ===== */
+:root{
+  --bg:#14121f; --panel:#1e1b2e; --panel2:#2a2640; --line:#3a3556;
+  --ink:#f1eefa; --dim:#a7a1c2; --accent:#f4c95d; --good:#5fd39a; --bad:#ff6b7a; --warn:#ffb057;
+  --w:#f8f3dc; --u:#4ea3e6; --b:#9c8ea8; --r:#ef5a45; --g:#3fae6a; --c:#b9b4c9;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Cinzel,Georgia,serif;margin:0;line-height:1.1}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;background:var(--panel2);padding:10px 14px;min-height:44px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.pri{background:var(--accent);color:#1a1406;font-weight:700}
+button.ghost{background:transparent;border:1px solid var(--line)}
+button.danger{background:transparent;border:1px solid var(--bad);color:var(--bad)}
+button.sm{min-height:36px;padding:6px 10px;font-size:14px;border-radius:10px}
+input[type=text],input[type=search],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-size:16px}
+textarea{min-height:220px;font:14px/1.4 ui-monospace,Menlo,monospace;resize:vertical}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+.dim{color:var(--dim)}
+.small{font-size:13px}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ===== Layout ===== */
+#app{max-width:820px;margin:0 auto;min-height:100%;padding:calc(var(--safe-t) + 8px) 14px calc(var(--safe-b) + 84px)}
+header.top{display:flex;align-items:center;gap:10px;padding:6px 0 12px}
+header.top h1{font-size:26px;color:var(--accent)}
+header.top .sub{margin-left:auto;font-size:13px;color:var(--dim);text-align:right}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(3,1fr);background:#100e1a;border-top:1px solid var(--line);padding-bottom:var(--safe-b)}
+nav.tabs button{background:none;border-radius:0;min-height:60px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--dim)}
+nav.tabs button svg{width:24px;height:24px}
+nav.tabs button.on{color:var(--accent)}
+section.view{display:none}
+section.view.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.card h2{font-size:18px;margin-bottom:8px}
+
+/* ===== Boot ===== */
+#boot{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+#boot h1{font-size:40px;color:var(--accent)}
+.bar{width:min(320px,80vw);height:8px;background:var(--panel2);border-radius:8px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+</style>
+</head>
+<body>
+<div id="boot">
+  <h1>DeckScans</h1>
+  <p id="bootMsg" class="dim">Getting the card list from Scryfall…</p>
+  <div class="bar"><i id="bootBar"></i></div>
+  <button id="bootRetry" class="pri hide">Try again</button>
+</div>
+
+<div id="app">
+<header class="top">
+  <h1>DeckScans</h1>
+  <div class="sub" id="topSub"></div>
+</header>
+
+<!-- ===================== SCAN ===================== -->
+<style>
+#cam{position:relative;width:100%;aspect-ratio:3/4;max-height:62vh;background:#000;border-radius:18px;overflow:hidden}
+#video{width:100%;height:100%;object-fit:cover;display:block}
+#overlay{position:absolute;inset:0;pointer-events:none}
+#cardOutline{position:absolute;border:2px dashed rgba(255,255,255,.35);border-radius:14px}
+#nameBox{position:absolute;border:3px solid var(--accent);border-radius:8px;box-shadow:0 0 0 9999px rgba(0,0,0,.38)}
+#nameBox.hit{border-color:var(--good)}
+#nameBox span{position:absolute;left:0;right:0;top:-28px;text-align:center;font-size:13px;font-weight:600;color:#fff;text-shadow:0 1px 3px #000}
+#camIdle{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;background:radial-gradient(circle at 50% 30%,#2a2640,#0c0b14)}
+#camIdle p{margin:0;max-width:300px}
+#camBtns{position:absolute;right:10px;bottom:10px;display:flex;gap:8px}
+#camBtns button{background:rgba(0,0,0,.55);backdrop-filter:blur(6px);min-height:40px}
+#status{margin:10px 2px 0;font-size:14px;color:var(--dim);min-height:20px}
+#found{display:flex;gap:12px;align-items:flex-start}
+#found img{width:110px;border-radius:7px;flex:none;background:var(--panel2);aspect-ratio:63/88;object-fit:cover}
+#found .info{flex:1}
+#found .nm{font-weight:700;font-size:17px}
+#found .alts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.toggle{display:flex;align-items:center;gap:10px;min-height:44px}
+.toggle input{width:22px;height:22px;accent-color:var(--accent)}
+#recent li{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+#recent li:first-child{border-top:0}
+#recent{list-style:none;margin:0;padding:0}
+</style>
+<section class="view on" id="v-scan">
+  <div class="card" style="padding:10px">
+    <div class="row" style="margin-bottom:10px">
+      <label class="small dim" for="target">Add scans to</label>
+      <select id="target" class="grow"></select>
+    </div>
+    <div id="cam">
+      <video id="video" playsinline muted autoplay></video>
+      <div id="overlay">
+        <div id="cardOutline"></div>
+        <div id="nameBox"><span>Line up the card name here</span></div>
+      </div>
+      <div id="camIdle">
+        <p><b>Point your camera at a card</b><br><span class="dim small">Fit the name bar inside the gold box. Good light and a flat card work best.</span></p>
+        <button class="pri" id="camStart">Start camera</button>
+        <button class="ghost sm" id="photoBtn">Or take a photo instead</button>
+        <p id="camErr" class="small" style="color:var(--bad)"></p>
+      </div>
+      <div id="camBtns" class="hide">
+        <button class="sm hide" id="torchBtn">Light</button>
+        <button class="sm" id="camStop">Stop</button>
+      </div>
+    </div>
+    <input type="file" id="photoIn" accept="image/*" capture="environment" class="hide">
+    <div id="status">Camera is off.</div>
+  </div>
+
+  <div class="card" id="foundCard">
+    <div id="found">
+      <img id="fImg" alt="">
+      <div class="info">
+        <div class="nm" id="fName">Nothing scanned yet</div>
+        <div class="small dim" id="fMeta">Scanned cards show up here.</div>
+        <div class="row" style="margin-top:10px">
+          <button class="pri sm" id="fAdd" disabled>Add</button>
+          <button class="sm" id="fUndo" disabled>Undo</button>
+        </div>
+        <div class="alts" id="fAlts"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label class="toggle"><input type="checkbox" id="autoAdd" checked> <span><b>Auto-add</b> <span class="dim small">— adds a card as soon as it's read. Turn off to tap Add yourself.</span></span></label>
+    <label class="toggle"><input type="checkbox" id="beep" checked> <span>Beep when a card is read</span></label>
+    <div style="margin-top:8px" class="search-wrap">
+      <input type="search" id="scanSearch" placeholder="Type a card name instead…" autocomplete="off">
+      <div class="sugg" id="scanSugg"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>This session</h2>
+    <ul id="recent"><li class="dim small">No cards added yet.</li></ul>
+  </div>
+</section>
+
+<!-- ===================== COLLECTION ===================== -->
+<style>
+.search-wrap{position:relative}
+.sugg{position:absolute;left:0;right:0;top:100%;z-index:15;background:var(--panel2);border:1px solid var(--line);border-radius:12px;margin-top:4px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.sugg:empty{display:none}
+.sugg button{display:block;width:100%;text-align:left;background:none;border-radius:0;border-top:1px solid var(--line)}
+.sugg button:first-child{border-top:0}
+.list{display:flex;flex-direction:column}
+.crow{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.crow:first-child{border-top:0}
+.crow img,.crow .ph{width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none;background:var(--panel2)}
+.crow .t{flex:1;cursor:pointer}
+.crow .t b{display:block;font-weight:600;line-height:1.25}
+.crow .t span{font-size:12.5px;color:var(--dim)}
+.qty{display:flex;align-items:center;gap:4px}
+.qty button{min-height:36px;width:36px;padding:0;border-radius:10px;font-size:18px}
+.qty output{min-width:26px;text-align:center;font-weight:700}
+.pips{display:inline-flex;gap:3px;vertical-align:middle}
+.pip{width:12px;height:12px;border-radius:50%;display:inline-block;border:1px solid rgba(0,0,0,.4)}
+.pip.W{background:var(--w)}.pip.U{background:var(--u)}.pip.B{background:var(--b)}.pip.R{background:var(--r)}.pip.G{background:var(--g)}.pip.C{background:var(--c)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;text-align:center}
+.stat b{display:block;font-size:24px;font-family:Cinzel,serif;color:var(--accent)}
+.stat span{font-size:12px;color:var(--dim)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{min-height:34px;padding:4px 10px;border-radius:20px;font-size:13px;background:var(--panel2);border:1px solid var(--line)}
+.chip.on{background:var(--accent);color:#1a1406;border-color:var(--accent)}
+</style>
+<section class="view" id="v-coll">
+  <div class="stats">
+    <div class="stat"><b id="cTotal">0</b><span>cards</span></div>
+    <div class="stat"><b id="cUnique">0</b><span>unique</span></div>
+    <div class="stat"><b id="cDecks">0</b><span>decks</span></div>
+  </div>
+  <div class="card">
+    <div class="search-wrap">
+      <input type="search" id="collAdd" placeholder="Add a card by name…" autocomplete="off">
+      <div class="sugg" id="collSugg"></div>
+    </div>
+    <input type="search" id="collFilter" placeholder="Filter your collection…" style="margin-top:8px">
+    <div class="chips" id="collColors"></div>
+    <div class="row" style="margin-top:8px">
+      <select id="collSort" class="grow">
+        <option value="name">Sort: name</option>
+        <option value="cmc">Sort: mana value</option>
+        <option value="qty">Sort: quantity</option>
+        <option value="type">Sort: type</option>
+      </select>
+      <button class="sm" id="collMore">Export / backup</button>
+    </div>
+  </div>
+  <div class="card"><div class="list" id="collList"></div></div>
+</section>
+
+<!-- ===================== DECKS ===================== -->
+<style>
+.deckTile{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.deckTile:first-child{border-top:0}
+.deckTile img,.deckTile .ph{width:64px;height:48px;border-radius:8px;object-fit:cover;background:var(--panel2);flex:none}
+.deckTile b{display:block}
+.cmdZone{display:flex;gap:10px;flex-wrap:wrap}
+.cmdCard{width:130px;text-align:center;cursor:pointer}
+.cmdCard img{width:100%;border-radius:8px;aspect-ratio:63/88;object-fit:cover;background:var(--panel2);display:block}
+.cmdCard .ph{width:100%;aspect-ratio:63/88;border:2px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px;padding:8px}
+.cmdCard small{display:block;margin-top:4px;font-size:12px}
+.count{font-family:Cinzel,serif;font-size:30px;color:var(--accent)}
+.count.ok{color:var(--good)}
+.issues{list-style:none;margin:8px 0 0;padding:0}
+.issues li{padding:6px 10px;border-radius:10px;margin-top:6px;font-size:14px;background:rgba(255,107,122,.12);color:#ffc1c8}
+.issues li.w{background:rgba(255,176,87,.12);color:#ffd9ad}
+.issues li.ok{background:rgba(95,211,154,.12);color:#b8f1d3}
+.curve{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;align-items:end;height:120px;margin-top:8px}
+.curve div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:12px;color:var(--dim)}
+.curve i{display:block;width:100%;background:var(--accent);border-radius:6px 6px 2px 2px;min-height:2px}
+.curve em{font-style:normal;color:var(--ink);font-weight:600;font-size:12px}
+.grp h3{font-family:Inter,sans-serif;font-size:13px;color:var(--dim);font-weight:600;margin:14px 0 4px;text-transform:none}
+.own{font-size:11px;padding:1px 6px;border-radius:6px;margin-left:4px;vertical-align:1px}
+.own.y{background:rgba(95,211,154,.18);color:var(--good)}
+.own.n{background:rgba(255,176,87,.15);color:var(--warn)}
+.bad b{color:#ffc1c8}
+</style>
+<section class="view" id="v-decks">
+  <div class="card">
+    <div class="row"><h2 class="grow" style="margin:0">Your decks</h2><button class="pri sm" id="newDeck">New deck</button></div>
+    <div id="deckList" style="margin-top:8px"></div>
+  </div>
+</section>
+
+<section class="view" id="v-deck">
+  <div class="row" style="margin-bottom:10px">
+    <button class="sm ghost" id="deckBack">‹ Decks</button>
+    <h2 class="grow" id="dName" style="font-size:20px"></h2>
+    <button class="sm" id="dMenu">More</button>
+  </div>
+  <div class="card">
+    <div class="row" style="align-items:flex-start">
+      <div class="cmdZone grow" id="dCmd"></div>
+      <div style="text-align:right">
+        <div class="count" id="dCount">0</div>
+        <div class="small dim">of 100</div>
+      </div>
+    </div>
+    <ul class="issues" id="dIssues"></ul>
+  </div>
+  <div class="card">
+    <div class="row">
+      <div class="search-wrap grow">
+        <input type="search" id="deckAdd" placeholder="Add a card by name…" autocomplete="off">
+        <div class="sugg" id="deckSugg"></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="sm grow" id="dScan">Scan cards into this deck</button>
+      <button class="sm grow pri" id="dExport">Export</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Mana curve</h2>
+    <div class="curve" id="dCurve"></div>
+    <div class="small dim" id="dColors" style="margin-top:10px"></div>
+  </div>
+  <div class="card"><div id="dCards"></div></div>
+</section>
+</div>
+
+<!-- ===================== NAV ===================== -->
+<nav class="tabs">
+  <button data-v="scan" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="7" width="8" height="10" rx="1.5"/></svg>Scan</button>
+  <button data-v="coll"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="11" height="15" rx="1.5"/><path d="M17 6l3 1-3.5 13-2-.5"/></svg>Collection</button>
+  <button data-v="decks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="12" height="17" rx="1.5"/><path d="M3 7v12a2 2 0 0 0 2 2h11"/></svg>Decks</button>
+</nav>
+
+<!-- ===================== SHEET (popup) ===================== -->
+<style>
+#sheetBg{position:fixed;inset:0;z-index:30;background:rgba(5,4,10,.65);display:none}
+#sheetBg.on{display:block}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:31;max-height:88vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:16px 16px calc(var(--safe-b) + 18px);transform:translateY(105%);visibility:hidden;transition:transform .22s ease,visibility 0s .22s;max-width:820px;margin:0 auto}
+#sheet.on{transform:none;visibility:visible;transition:transform .22s ease}
+#sheet .grab{width:44px;height:5px;border-radius:5px;background:var(--line);margin:-4px auto 12px}
+#sheet h2{font-size:20px;margin-bottom:10px}
+.bigCard{width:min(300px,78vw);display:block;margin:0 auto 12px;border-radius:14px;aspect-ratio:63/88;object-fit:cover;background:var(--panel2)}
+.oracle{white-space:pre-wrap;font-size:14px;background:var(--panel2);border-radius:12px;padding:10px 12px;margin:8px 0}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+#toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 80px);transform:translateX(-50%) translateY(20px);opacity:0;z-index:40;background:#fff;color:#14121f;font-weight:600;padding:10px 16px;border-radius:12px;transition:all .2s;pointer-events:none;max-width:90vw;text-align:center}
+#toast.on{opacity:1;transform:translateX(-50%)}
+</style>
+<div id="sheetBg"></div>
+<div id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetBody"></div></div>
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+{
+/* =====================================================================
+   DeckScans — scan MTG cards, track a collection, build Commander decks.
+   Card data and images come from Scryfall (https://scryfall.com).
+   Everything you save stays in this browser (localStorage).
+   ===================================================================== */
+
+const API = 'https://api.scryfall.com';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------- Storage ---------- */
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { toast('Storage is full or blocked — make a backup!'); return false; } }
+};
+let S = store.get('ds_state', null) || { coll:{}, decks:[], target:'coll', autoAdd:true, beep:true };
+S.coll ||= {}; S.decks ||= [];
+const save = () => store.set('ds_state', S);
+let CARDS = store.get('ds_cards', {});      // name -> trimmed card info
+const saveCards = () => store.set('ds_cards', CARDS);
+
+/* ---------- Toast ---------- */
+let toastT;
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200); }
+
+/* =====================================================================
+   CARD NAMES + FUZZY MATCHING
+   ===================================================================== */
+let NAMES = [];        // full official names
+let FRONT = [];        // normalized front-face names (what the camera reads)
+let GRAMS = null;      // bigram -> array of name indexes
+let GSIZE = null;      // number of bigrams per name
+
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  .replace(/æ/g,'ae').replace(/[^a-z ]+/g,' ').replace(/\s+/g,' ').trim();
+function bigrams(s){
+  const t = ' ' + s + ' ', set = new Set();
+  for (let i = 0; i < t.length - 1; i++) set.add(t.slice(i, i + 2));
+  return set;
+}
+function buildIndex(names){
+  NAMES = names;
+  FRONT = names.map(n => norm(n.split(' // ')[0]));
+  const map = new Map(); GSIZE = new Uint16Array(names.length);
+  FRONT.forEach((f, i) => {
+    const g = bigrams(f); GSIZE[i] = g.size;
+    for (const b of g){ let a = map.get(b); if (!a) map.set(b, a = []); a.push(i); }
+  });
+  GRAMS = map;
+}
+// Best matches for messy text (from the camera). Returns [{name, score}]
+function fuzzy(text, n = 4){
+  const q = norm(text); if (q.length < 3 || !GRAMS) return [];
+  const qg = bigrams(q), counts = new Uint16Array(NAMES.length), hit = [];
+  for (const b of qg){ const a = GRAMS.get(b); if (!a) continue; for (const i of a){ if (!counts[i]) hit.push(i); counts[i]++; } }
+  const res = hit.map(i => ({ i, score: 2 * counts[i] / (qg.size + GSIZE[i]) }));
+  res.sort((a, b) => b.score - a.score);
+  return res.slice(0, n).map(r => ({ name: NAMES[r.i], score: r.score }));
+}
+// Suggestions while typing: starts-with first, then contains, then fuzzy
+function suggest(text, n = 8){
+  const q = norm(text); if (!q) return [];
+  const pre = [], mid = [];
+  for (let i = 0; i < NAMES.length && pre.length < n; i++){
+    const f = norm(NAMES[i]);
+    if (f.startsWith(q)) pre.push(NAMES[i]); else if (mid.length < n && f.includes(q)) mid.push(NAMES[i]);
+  }
+  let out = [...pre, ...mid].slice(0, n);
+  if (out.length < 3) for (const m of fuzzy(text, n)) if (m.score > .45 && !out.includes(m.name)) out.push(m.name);
+  return out.slice(0, n);
+}
+function exactName(s){
+  const q = norm(s); if (!q) return null;
+  let i = NAMES.findIndex(n => norm(n) === q);
+  if (i < 0) i = FRONT.indexOf(q);
+  return i < 0 ? null : NAMES[i];
+}
+
+/* ---------- Load the full card name list (cached for 3 days) ---------- */
+async function loadNames(){
+  const cached = store.get('ds_names', null);
+  if (cached && cached.list?.length > 20000 && Date.now() - cached.t < 3 * 864e5){ buildIndex(cached.list); return; }
+  try {
+    $('bootBar').style.width = '15%';
+    const r = await fetch(API + '/catalog/card-names');
+    if (!r.ok) throw new Error('Scryfall said ' + r.status);
+    $('bootBar').style.width = '70%';
+    const j = await r.json();
+    buildIndex(j.data);
+    store.set('ds_names', { t: Date.now(), list: j.data });
+    $('bootBar').style.width = '100%';
+  } catch (e){
+    if (cached?.list?.length){ buildIndex(cached.list); toast('Offline — using your saved card list'); return; }
+    throw e;
+  }
+}
+
+/* ---------- Card details from Scryfall (cached) ---------- */
+function trim(c){
+  const face = c.card_faces?.[0] || {};
+  const img = c.image_uris || face.image_uris || {};
+  const text = c.oracle_text ?? (c.card_faces || []).map(f => f.oracle_text).join('\n');
+  const type = c.type_line || face.type_line || '';
+  const kw = (c.keywords || []).join(' ');
+  return {
+    name: c.name, cost: c.mana_cost ?? face.mana_cost ?? '', cmc: c.cmc || 0, type, text,
+    ci: c.color_identity || [], legal: c.legalities?.commander || 'legal',
+    img: img.normal || '', sm: img.small || '', art: img.art_crop || '',
+    uri: c.scryfall_uri || '',
+    anyNum: /any number of cards named/i.test(text),
+    canCmd: (/legendary/i.test(type) && /creature/i.test(type)) || /can be your commander/i.test(text),
+    partner: /partner|friends forever|doctor's companion|choose a background/i.test(kw + ' ' + text) || /background/i.test(type)
+  };
+}
+let fetchQ = Promise.resolve();
+function ensureCards(names){
+  const need = [...new Set(names)].filter(n => n && !CARDS[n]);
+  if (!need.length) return Promise.resolve();
+  fetchQ = fetchQ.then(async () => {
+    const todo = need.filter(n => !CARDS[n]);
+    for (let i = 0; i < todo.length; i += 75){
+      try {
+        const r = await fetch(API + '/cards/collection', { method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ identifiers: todo.slice(i, i + 75).map(name => ({ name })) }) });
+        const j = await r.json();
+        for (const c of j.data || []){
+          const t = trim(c); CARDS[t.name] = t;
+          const asked = todo.find(n => n !== t.name && norm(n) === norm(t.name.split(' // ')[0]));
+          if (asked) CARDS[asked] = t;
+        }
+      } catch (e){ console.warn('card fetch failed', e); }
+      await sleep(110);   // be polite to Scryfall
+    }
+    saveCards();
+  });
+  return fetchQ;
+}
+const info = n => CARDS[n] || { name:n, cost:'', cmc:0, type:'', text:'', ci:[], legal:'legal', img:'', sm:'', art:'' };
+
+/* ---------- Small render helpers ---------- */
+const pips = ci => ci.length ? `<span class="pips">${ci.map(c => `<i class="pip ${c}"></i>`).join('')}</span>` : `<span class="pips"><i class="pip C"></i></span>`;
+const costText = s => (s || '').replace(/[{}]/g, '');
+const thumb = c => c.art ? `<img src="${esc(c.art)}" alt="" loading="lazy">` : `<div class="ph"></div>`;
+
+/* =====================================================================
+   NAVIGATION
+   ===================================================================== */
+let view = 'scan', openDeckId = null;
+function go(v){
+  view = v;
+  document.querySelectorAll('section.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'deck' && b.dataset.v === 'decks')));
+  if (v !== 'scan') stopCam();
+  render(); scrollTo(0, 0);
+}
+document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.v));
+function render(){
+  const tc = total(S.coll), dc = S.decks.length;
+  $('topSub').textContent = `${tc} card${tc === 1 ? '' : 's'} · ${dc} deck${dc === 1 ? '' : 's'}`;
+  if (view === 'scan') renderTarget();
+  if (view === 'coll') renderColl();
+  if (view === 'decks') renderDecks();
+  if (view === 'deck') renderDeck();
+}
+const total = o => Object.values(o).reduce((a, b) => a + b, 0);
+
+/* ---------- Typing suggestions ---------- */
+function hookSearch(inputId, boxId, onPick){
+  const inp = $(inputId), box = $(boxId);
+  const show = () => {
+    const list = suggest(inp.value);
+    box.innerHTML = list.map(n => `<button type="button" data-n="${esc(n)}">${esc(n)}</button>`).join('');
+  };
+  inp.addEventListener('input', show);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter'){ const f = box.querySelector('button'); if (f){ e.preventDefault(); f.click(); } } });
+  box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; onPick(b.dataset.n); inp.value = ''; box.innerHTML = ''; inp.blur(); });
+  document.addEventListener('click', e => { if (!box.contains(e.target) && e.target !== inp) box.innerHTML = ''; });
+}
+
+/* =====================================================================
+   ADDING CARDS
+   ===================================================================== */
+const deckById = id => S.decks.find(d => d.id === id);
+function addTo(target, name, n = 1){
+  if (target === 'coll'){ S.coll[name] = (S.coll[name] || 0) + n; if (S.coll[name] <= 0) delete S.coll[name]; }
+  else {
+    const d = deckById(target); if (!d) return;
+    if (d.cmd.includes(name) && n < 0){ d.cmd = d.cmd.filter(x => x !== name); }
+    else { d.cards[name] = (d.cards[name] || 0) + n; if (d.cards[name] <= 0) delete d.cards[name]; }
+  }
+  save(); ensureCards([name]).then(render); render();
+}
+const targetName = t => t === 'coll' ? 'Collection' : (deckById(t)?.name || 'deck');
+
+/* =====================================================================
+   SCANNER
+   ===================================================================== */
+let stream = null, worker = null, workerReady = null, loopOn = false, busy = false;
+let audio = null, lastRead = { name:null, n:0 }, lastAdded = { name:null, seen:0 }, found = null, history = [];
+
+function renderTarget(){
+  const sel = $('target');
+  if (S.target !== 'coll' && !deckById(S.target)) S.target = 'coll';
+  sel.innerHTML = `<option value="coll">My collection</option>` + S.decks.map(d => `<option value="${esc(d.id)}">Deck: ${esc(d.name)}</option>`).join('');
+  sel.value = S.target;
+  $('autoAdd').checked = S.autoAdd !== false; $('beep').checked = S.beep !== false;
+}
+$('target').onchange = e => { S.target = e.target.value; save(); };
+$('autoAdd').onchange = e => { S.autoAdd = e.target.checked; save(); };
+$('beep').onchange = e => { S.beep = e.target.checked; save(); };
+
+function getWorker(){
+  if (workerReady) return workerReady;
+  workerReady = (async () => {
+    if (!window.Tesseract) throw new Error('The text reader did not load. Check your internet connection.');
+    worker = await Tesseract.createWorker('eng', 1, window.TESS_OPTS || {});
+    await worker.setParameters({
+      tessedit_pageseg_mode: '7',   // one line of text
+      tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ,'-",
+      preserve_interword_spaces: '1'
+    });
+    return worker;
+  })();
+  workerReady.catch(() => { workerReady = null; });
+  return workerReady;
+}
+
+// Place the gold name box and the card outline over the camera view
+function layoutGuide(){
+  const cam = $('cam'), W = cam.clientWidth, H = cam.clientHeight;
+  const cw = Math.min(W * .86, H * .9 * 63 / 88), ch = cw * 88 / 63;
+  const cx = (W - cw) / 2, cy = (H - ch) / 2;
+  Object.assign($('cardOutline').style, { left:cx+'px', top:cy+'px', width:cw+'px', height:ch+'px' });
+  // name bar sits about 4%–11% down a real card
+  const nb = { x: cx + cw * .04, y: cy + ch * .035, w: cw * .92, h: ch * .085 };
+  Object.assign($('nameBox').style, { left:nb.x+'px', top:nb.y+'px', width:nb.w+'px', height:nb.h+'px' });
+  return nb;
+}
+addEventListener('resize', () => { if (stream) layoutGuide(); });
+
+async function startCam(){
+  $('camErr').textContent = '';
+  try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch {}
+  if (!navigator.mediaDevices?.getUserMedia){ $('camErr').textContent = 'This browser can\'t use the live camera here. Use "take a photo" instead.'; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1920 }, height:{ ideal:1080 } } });
+  } catch (e){
+    $('camErr').textContent = 'Camera blocked. Allow camera access for this site in Settings, or take a photo instead.'; return;
+  }
+  const v = $('video'); v.srcObject = stream; await v.play().catch(() => {});
+  $('camIdle').classList.add('hide'); $('camBtns').classList.remove('hide');
+  const track = stream.getVideoTracks()[0], caps = track.getCapabilities?.() || {};
+  $('torchBtn').classList.toggle('hide', !caps.torch);
+  try { if (caps.focusMode?.includes('continuous')) await track.applyConstraints({ advanced:[{ focusMode:'continuous' }] }); } catch {}
+  layoutGuide();
+  setStatus('Loading the text reader…');
+  try { await getWorker(); } catch (e){ setStatus(e.message); return; }
+  setStatus('Looking for a card name…');
+  loopOn = true; scanLoop();
+}
+function stopCam(){
+  loopOn = false;
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('video').srcObject = null;
+  $('camIdle').classList.remove('hide'); $('camBtns').classList.add('hide');
+  setStatus('Camera is off.');
+}
+$('camStart').onclick = startCam;
+$('camStop').onclick = stopCam;
+let torch = false;
+$('torchBtn').onclick = async () => { try { torch = !torch; await stream.getVideoTracks()[0].applyConstraints({ advanced:[{ torch }] }); } catch { toast('Light not available'); } };
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
+const setStatus = s => { $('status').textContent = s; };
+
+// Cut the name bar out of a frame and clean it up for reading
+function cropName(src, sw, sh, box, dispW, dispH, keepW = .80){
+  // map on-screen box -> source pixels (video uses object-fit: cover)
+  const sc = Math.max(dispW / sw, dispH / sh), ox = (dispW - sw * sc) / 2, oy = (dispH - sh * sc) / 2;
+  let x = (box.x - ox) / sc, y = (box.y - oy) / sc, w = box.w / sc, h = box.h / sc;
+  w *= keepW;                     // skip the mana symbols on the right
+  const outW = 900, outH = Math.round(outW * h / w);
+  const c = document.createElement('canvas'); c.width = outW; c.height = outH;
+  const g = c.getContext('2d', { willReadFrequently:true });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(src, x, y, w, h, 0, 0, outW, outH);
+  const im = g.getImageData(0, 0, outW, outH), d = im.data, n = outW * outH;
+  const gray = new Uint8Array(n); let sum = 0;
+  for (let i = 0; i < n; i++){ const v = (d[i*4] * .299 + d[i*4+1] * .587 + d[i*4+2] * .114) | 0; gray[i] = v; sum += v; }
+  // Otsu threshold
+  const hist = new Array(256).fill(0); for (let i = 0; i < n; i++) hist[gray[i]]++;
+  let sB = 0, wB = 0, best = 0, thr = 128, sAll = 0; for (let t = 0; t < 256; t++) sAll += t * hist[t];
+  for (let t = 0; t < 256; t++){ wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break; sB += t * hist[t];
+    const mB = sB / wB, mF = (sAll - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best){ best = v; thr = t; } }
+  // text is the minority: if most pixels are dark, the text is light, so flip
+  let dark = 0; for (let i = 0; i < n; i++) if (gray[i] < thr) dark++;
+  const invert = dark > n / 2;
+  for (let i = 0; i < n; i++){ let v = gray[i] < thr ? 0 : 255; if (invert) v = 255 - v; d[i*4] = d[i*4+1] = d[i*4+2] = v; d[i*4+3] = 255; }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+const cleanText = t => String(t).replace(/[^A-Za-z ,'\-]+/g, ' ').replace(/\s+/g, ' ').trim();
+// Match OCR text, also trying it without the junk the mana symbols leave at the end ("Sol Ring oO")
+function matchText(text, n = 4){
+  const a = fuzzy(text, n), cut = text.replace(/(\s+\S{1,2})+$/, '');
+  if (cut === text || cut.length < 3) return a;
+  const b = fuzzy(cut, n);
+  return (b[0]?.score || 0) > (a[0]?.score || 0) ? b : a;
+}
+
+async function readCanvas(canvas){
+  const w = await getWorker();
+  const { data } = await w.recognize(canvas);
+  const text = cleanText(data.text);
+  return { text, matches: text.length >= 3 ? matchText(text, 4) : [] };
+}
+
+async function scanLoop(){
+  while (loopOn){
+    const v = $('video');
+    if (!busy && v.videoWidth){
+      busy = true;
+      try {
+        const box = layoutGuide();
+        const canvas = cropName(v, v.videoWidth, v.videoHeight, box, $('cam').clientWidth, $('cam').clientHeight);
+        const r = await readCanvas(canvas);
+        handleRead(r);
+      } catch (e){ console.warn(e); }
+      busy = false;
+    }
+    await sleep(250);
+  }
+}
+
+function handleRead({ text, matches }){
+  const top = matches[0];
+  if (!top || top.score < .55){
+    $('nameBox').classList.remove('hit');
+    setStatus(text ? `Reading… "${text}"` : 'Looking for a card name…');
+    lastRead = { name:null, n:0 };
+    return;
+  }
+  if (top.name === lastRead.name) lastRead.n++; else lastRead = { name:top.name, n:1 };
+  const sure = top.score >= .85 || (lastRead.n >= 2 && top.score >= .6);
+  setStatus(`Read "${text}" → ${top.name} (${Math.round(top.score * 100)}%)`);
+  if (!sure) return;
+  $('nameBox').classList.add('hit');
+  const now = Date.now();
+  if (top.name === lastAdded.name && now - lastAdded.seen < 3000){ lastAdded.seen = now; return; }  // same card still in view
+  lastAdded = { name:top.name, seen:now };
+  showFound(top.name, matches.slice(1).filter(m => m.score > .45).map(m => m.name));
+  if (S.autoAdd !== false) commitFound();
+  ding();
+}
+
+function ding(){
+  if (S.beep === false || !audio) return;
+  try {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880; o.type = 'sine'; g.gain.setValueAtTime(.18, audio.currentTime); g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .15);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + .16);
+  } catch {}
+  navigator.vibrate?.(40);
+}
+
+function showFound(name, alts = []){
+  found = { name, added:false };
+  const c = info(name);
+  $('fName').textContent = name;
+  $('fMeta').textContent = 'Not added yet';
+  $('fImg').src = c.img || ''; $('fImg').alt = name;
+  $('fAdd').disabled = false; $('fAdd').textContent = `Add to ${targetName(S.target)}`;
+  $('fAlts').innerHTML = alts.length ? `<span class="small dim" style="width:100%">Not it? Tap the right one:</span>` + alts.map(a => `<button class="sm ghost" data-n="${esc(a)}">${esc(a)}</button>`).join('') : '';
+  ensureCards([name]).then(() => { if (found?.name === name){ const d = info(name); $('fImg').src = d.img || ''; if (!found.added) $('fMeta').textContent = `${costText(d.cost)}  ${d.type}`; } });
+}
+function commitFound(){
+  if (!found) return;
+  addTo(S.target, found.name, 1);
+  history.unshift({ name:found.name, target:S.target });
+  found.added = true;
+  $('fMeta').textContent = `Added to ${targetName(S.target)} ✓`;
+  $('fAdd').textContent = '+1 more copy';
+  $('fUndo').disabled = false;
+  renderRecent();
+}
+$('fAdd').onclick = () => { if (!found) return; commitFound(); toast(`Added ${found.name}`); };
+$('fUndo').onclick = () => {
+  const h = history.shift(); if (!h) return;
+  addTo(h.target, h.name, -1); toast(`Removed ${h.name}`);
+  if (found?.name === h.name){ found.added = false; $('fMeta').textContent = 'Removed'; $('fAdd').textContent = `Add to ${targetName(S.target)}`; }
+  lastAdded = { name:null, seen:0 };
+  $('fUndo').disabled = !history.length; renderRecent();
+};
+$('fAlts').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const wasAdded = found?.added, wrong = found?.name;
+  if (wasAdded && history[0]?.name === wrong){ const h = history.shift(); addTo(h.target, h.name, -1); }
+  showFound(b.dataset.n);
+  lastAdded = { name:b.dataset.n, seen:Date.now() };
+  if (wasAdded) commitFound();
+};
+function renderRecent(){
+  $('recent').innerHTML = history.length ? history.slice(0, 30).map(h => `<li><span class="grow">${esc(h.name)}</span><span class="small dim">${esc(targetName(h.target))}</span></li>`).join('') : '<li class="dim small">No cards added yet.</li>';
+}
+hookSearch('scanSearch', 'scanSugg', n => { showFound(n); commitFound(); toast(`Added ${n}`); });
+
+// Read every line of text in a photo and keep the one that best matches a card name
+async function readPhoto(img){
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  const s = Math.min(1, 1400 / Math.max(W, H));
+  const c = document.createElement('canvas'); c.width = Math.round(W * s); c.height = Math.round(H * s);
+  const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.3)'; g.drawImage(img, 0, 0, c.width, c.height);
+  const w = await getWorker();
+  const lines = [];
+  try {
+    for (const psm of ['3', '11']){          // page layout, then scattered text
+      await w.setParameters({ tessedit_pageseg_mode: psm });
+      const { data } = await w.recognize(c);
+      lines.push(...(data.lines || []));
+      if (lines.some(l => (matchText(cleanText(l.text), 1)[0]?.score || 0) > .9)) break;
+    }
+  } finally { await w.setParameters({ tessedit_pageseg_mode: '7' }); }
+  const good = l => (matchText(cleanText(l.text), 1)[0]?.score || 0) > .9;
+  if (!lines.some(good)){
+    // Second try: cut out each spot where text was found and read it on its own, cleaned up
+    const spots = lines.filter(l => l.bbox.y1 - l.bbox.y0 > 8 && l.bbox.y0 < c.height * .75)
+      .sort((a, b) => a.bbox.y0 - b.bbox.y0).slice(0, 10);
+    for (const l of spots){
+      const bh = l.bbox.y1 - l.bbox.y0, pad = bh * .6;
+      const box = { x: Math.max(0, l.bbox.x0 - pad * 4), y: Math.max(0, l.bbox.y0 - pad), w: 0, h: bh + pad * 2 };
+      box.w = Math.min(c.width - box.x, (l.bbox.x1 - l.bbox.x0) + pad * 30);
+      const { data } = await w.recognize(cropName(c, c.width, c.height, box, c.width, c.height, 1));
+      lines.push({ text: data.text, bbox: l.bbox });
+      if (good(lines[lines.length - 1])) break;
+    }
+  }
+  let best = null;
+  for (const line of lines){
+    const text = cleanText(line.text); if (text.length < 3) continue;
+    const m = matchText(text, 4); if (!m[0]) continue;
+    let score = m[0].score + (1 - line.bbox.y0 / c.height) * .03;   // names are near the top
+    if (m[0].score < .95 && /\b(legendary|creature|instant|sorcery|enchantment|artifact|planeswalker|basic land)\b/i.test(text)) score -= .2;  // probably the type line
+    if (!best || score > best.s) best = { s: score, text, matches: m };
+  }
+  return best;
+}
+
+// Photo fallback: read the name from a still picture
+$('photoBtn').onclick = () => { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); } catch {} $('photoIn').click(); };
+$('photoIn').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  setStatus('Reading the photo…');
+  const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+  let best = null;
+  try { best = await readPhoto(img); } catch (err){ setStatus(err.message); return; }
+  URL.revokeObjectURL(img.src);
+  if (!best || best.matches[0].score < .5){ setStatus('Couldn\'t read a name. Try a closer, flatter photo, or type the name below.'); return; }
+  setStatus(`Read "${best.text}" → ${best.matches[0].name}`);
+  showFound(best.matches[0].name, best.matches.slice(1).filter(m => m.score > .45).map(m => m.name));
+  if (S.autoAdd !== false) commitFound();
+  ding();
+};
+
+/* =====================================================================
+   COLLECTION
+   ===================================================================== */
+const COLORS = ['W','U','B','R','G','C'];
+let collColor = new Set();
+$('collColors').innerHTML = COLORS.map(c => `<button class="chip" data-c="${c}"><i class="pip ${c}"></i> ${({W:'White',U:'Blue',B:'Black',R:'Red',G:'Green',C:'Colorless'})[c]}</button>`).join('');
+$('collColors').onclick = e => { const b = e.target.closest('button'); if (!b) return; const c = b.dataset.c; collColor.has(c) ? collColor.delete(c) : collColor.add(c); b.classList.toggle('on'); renderColl(); };
+$('collFilter').oninput = () => renderColl();
+$('collSort').onchange = () => renderColl();
+hookSearch('collAdd', 'collSugg', n => { addTo('coll', n, 1); toast(`Added ${n}`); });
+const typeOf = t => (['Creature','Planeswalker','Battle','Instant','Sorcery','Artifact','Enchantment','Land'].find(x => t.includes(x)) || 'Other');
+
+function renderColl(){
+  const names = Object.keys(S.coll);
+  ensureCards(names).then(() => { if (view === 'coll') drawColl(); });
+  drawColl();
+}
+function drawColl(){
+  $('cTotal').textContent = total(S.coll); $('cUnique').textContent = Object.keys(S.coll).length; $('cDecks').textContent = S.decks.length;
+  const f = norm($('collFilter').value), sort = $('collSort').value;
+  let rows = Object.entries(S.coll).map(([n, q]) => ({ n, q, c: info(n) }));
+  if (f) rows = rows.filter(r => norm(r.n + ' ' + r.c.type).includes(f));
+  if (collColor.size) rows = rows.filter(r => { const ci = r.c.ci.length ? r.c.ci : ['C']; return [...collColor].every(c => ci.includes(c)); });
+  rows.sort((a, b) => sort === 'cmc' ? a.c.cmc - b.c.cmc || a.n.localeCompare(b.n)
+    : sort === 'qty' ? b.q - a.q || a.n.localeCompare(b.n)
+    : sort === 'type' ? typeOf(a.c.type).localeCompare(typeOf(b.c.type)) || a.n.localeCompare(b.n)
+    : a.n.localeCompare(b.n));
+  $('collList').innerHTML = rows.length ? rows.map(r => `
+    <div class="crow" data-n="${esc(r.n)}">
+      ${thumb(r.c)}
+      <div class="t" data-act="open"><b>${esc(r.n)}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span></div>
+      <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>
+    </div>`).join('') : `<p class="dim">${Object.keys(S.coll).length ? 'No cards match that filter.' : 'Your collection is empty. Scan some cards or add them by name above.'}</p>`;
+}
+$('collList').onclick = e => {
+  const row = e.target.closest('.crow'), act = e.target.closest('[data-act]')?.dataset.act; if (!row || !act) return;
+  const n = row.dataset.n;
+  if (act === 'inc') addTo('coll', n, 1);
+  if (act === 'dec') addTo('coll', n, -1);
+  if (act === 'open') cardSheet(n, 'coll');
+};
+$('collMore').onclick = () => collExportSheet();
+
+/* =====================================================================
+   DECKS
+   ===================================================================== */
+function renderDecks(){
+  const all = S.decks.flatMap(d => d.cmd);
+  ensureCards(all).then(() => { if (view === 'decks') drawDecks(); });
+  drawDecks();
+}
+function drawDecks(){
+  $('deckList').innerHTML = S.decks.length ? S.decks.map(d => {
+    const c = d.cmd[0] ? info(d.cmd[0]) : null, n = d.cmd.length + total(d.cards);
+    return `<div class="deckTile" data-id="${esc(d.id)}">${c?.art ? `<img src="${esc(c.art)}" alt="">` : '<div class="ph"></div>'}
+      <div class="grow"><b>${esc(d.name)}</b><span class="small dim">${d.cmd.length ? esc(d.cmd.join(' + ')) : 'No commander yet'} · ${n}/100</span></div><span class="dim">›</span></div>`;
+  }).join('') : '<p class="dim">No decks yet. Tap “New deck” to start one.</p>';
+}
+$('deckList').onclick = e => { const t = e.target.closest('.deckTile'); if (t){ openDeckId = t.dataset.id; go('deck'); } };
+$('newDeck').onclick = () => promptSheet('New deck', 'Deck name', '', name => {
+  const d = { id: 'd' + Date.now().toString(36), name: name || 'Untitled deck', cmd: [], cards: {}, created: Date.now() };
+  S.decks.push(d); save(); openDeckId = d.id; go('deck');
+});
+$('deckBack').onclick = () => go('decks');
+
+/* ---------- Commander rules check ---------- */
+function checkDeck(d){
+  const out = [], cmds = d.cmd.map(info);
+  const ci = new Set(cmds.flatMap(c => c.ci));
+  const count = d.cmd.length + total(d.cards);
+  if (!d.cmd.length) out.push(['e', 'Pick a commander (tap the empty slot).']);
+  cmds.forEach(c => { if (c.type && !c.canCmd) out.push(['e', `${c.name} can't be a commander (needs to be a legendary creature or say it can be your commander).`]); });
+  if (d.cmd.length === 2 && cmds.some(c => c.type && !c.partner)) out.push(['e', 'Two commanders only work if both have Partner (or similar, like Choose a Background).']);
+  if (d.cmd.length > 2) out.push(['e', 'A deck can have at most two commanders.']);
+  if (count !== 100) out.push([count > 100 ? 'e' : 'w', count > 100 ? `${count - 100} too many cards — Commander decks are exactly 100.` : `${100 - count} more cards to reach 100.`]);
+  for (const [n, q] of Object.entries(d.cards)){
+    const c = info(n);
+    if (q > 1 && !/basic/i.test(c.type) && !c.anyNum && c.type) out.push(['e', `${n}: ${q} copies — only 1 allowed.`]);
+    if (d.cmd.length && c.type && c.ci.some(x => !ci.has(x))) out.push(['e', `${n} is outside your commander's colors.`]);
+    if (c.legal === 'banned') out.push(['e', `${n} is banned in Commander.`]);
+    else if (c.legal === 'not_legal') out.push(['e', `${n} isn't legal in Commander.`]);
+  }
+  cmds.forEach(c => { if (c.legal === 'banned') out.push(['e', `${c.name} is banned as a commander.`]); });
+  return { issues: out, count, ci };
+}
+
+function renderDeck(){
+  const d = deckById(openDeckId); if (!d){ go('decks'); return; }
+  ensureCards([...d.cmd, ...Object.keys(d.cards)]).then(() => { if (view === 'deck') drawDeck(); });
+  drawDeck();
+}
+function drawDeck(){
+  const d = deckById(openDeckId); if (!d) return;
+  $('dName').textContent = d.name;
+  const { issues, count } = checkDeck(d);
+  // commander slots
+  const slots = d.cmd.map(n => { const c = info(n); return `<div class="cmdCard" data-n="${esc(n)}">${c.img ? `<img src="${esc(c.img)}" alt="${esc(n)}">` : `<div class="ph">${esc(n)}</div>`}<small>${esc(n)}</small></div>`; });
+  if (d.cmd.length < 2) slots.push(`<div class="cmdCard" data-act="pickCmd"><div class="ph">${d.cmd.length ? '+ Partner / Background' : '+ Choose commander'}</div></div>`);
+  $('dCmd').innerHTML = slots.join('');
+  $('dCount').textContent = count; $('dCount').classList.toggle('ok', count === 100);
+  $('dIssues').innerHTML = issues.length ? issues.slice(0, 40).map(([k, t]) => `<li class="${k === 'w' ? 'w' : ''}">${esc(t)}</li>`).join('') + (issues.length > 40 ? `<li>…and ${issues.length - 40} more</li>` : '')
+    : '<li class="ok">Deck is legal for Commander ✓</li>';
+  // curve
+  const buckets = new Array(8).fill(0);
+  for (const [n, q] of Object.entries(d.cards)){ const c = info(n); if (!c.type || /land/i.test(c.type) && !/creature/i.test(c.type)) continue; buckets[Math.min(7, Math.floor(c.cmc))] += q; }
+  const mx = Math.max(1, ...buckets);
+  $('dCurve').innerHTML = buckets.map((b, i) => `<div><em>${b || ''}</em><i style="height:${b / mx * 100}%"></i>${i === 7 ? '7+' : i}</div>`).join('');
+  const colorCount = {}; for (const [n, q] of Object.entries(d.cards)) for (const s of (info(n).cost.match(/[WUBRG]/g) || [])) colorCount[s] = (colorCount[s] || 0) + q;
+  $('dColors').innerHTML = Object.keys(colorCount).length ? 'Color symbols: ' + Object.entries(colorCount).map(([c, k]) => `<i class="pip ${c}"></i> ${k}`).join(' &nbsp; ') : '';
+  // groups
+  const groups = {};
+  for (const [n, q] of Object.entries(d.cards)){ const c = info(n); (groups[typeOf(c.type)] ||= []).push({ n, q, c }); }
+  const order = ['Creature','Planeswalker','Battle','Instant','Sorcery','Artifact','Enchantment','Land','Other'];
+  const bad = new Set(issues.map(i => i[1].split(/:| is | isn't /)[0]));
+  $('dCards').innerHTML = Object.keys(d.cards).length ? order.filter(g => groups[g]).map(g => {
+    const rows = groups[g].sort((a, b) => a.c.cmc - b.c.cmc || a.n.localeCompare(b.n));
+    return `<div class="grp"><h3>${g === 'Other' ? 'Loading…' : g + (g === 'Sorcery' ? '' : '')} (${rows.reduce((a, r) => a + r.q, 0)})</h3>` + rows.map(r => {
+      const have = S.coll[r.n] || 0;
+      return `<div class="crow ${bad.has(r.n) ? 'bad' : ''}" data-n="${esc(r.n)}">${thumb(r.c)}
+        <div class="t" data-act="open"><b>${esc(r.n)}<span class="own ${have >= r.q ? 'y' : 'n'}">${have >= r.q ? 'owned' : 'need'}</span></b><span>${esc(costText(r.c.cost))} ${esc(r.c.type)}</span></div>
+        <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div></div>`;
+    }).join('') + '</div>';
+  }).join('') : '<p class="dim">No cards yet. Add them by name, scan them in, or import a list from More.</p>';
+}
+$('dCmd').onclick = e => {
+  const c = e.target.closest('.cmdCard'); if (!c) return;
+  if (c.dataset.act === 'pickCmd') return pickCommander();
+  cardSheet(c.dataset.n, openDeckId, true);
+};
+$('dCards').onclick = e => {
+  const row = e.target.closest('.crow'), act = e.target.closest('[data-act]')?.dataset.act; if (!row || !act) return;
+  if (act === 'inc') addTo(openDeckId, row.dataset.n, 1);
+  if (act === 'dec') addTo(openDeckId, row.dataset.n, -1);
+  if (act === 'open') cardSheet(row.dataset.n, openDeckId);
+};
+hookSearch('deckAdd', 'deckSugg', n => { addTo(openDeckId, n, 1); toast(`Added ${n}`); });
+$('dScan').onclick = () => { S.target = openDeckId; save(); go('scan'); };
+$('dExport').onclick = () => exportSheet(deckById(openDeckId));
+$('dMenu').onclick = () => deckMenu(deckById(openDeckId));
+
+/* =====================================================================
+   SHEETS (popups)
+   ===================================================================== */
+function sheet(html){ $('sheetBody').innerHTML = html; $('sheetBg').classList.add('on'); $('sheet').classList.add('on'); $('sheet').scrollTop = 0; }
+function closeSheet(){ $('sheetBg').classList.remove('on'); $('sheet').classList.remove('on'); }
+$('sheetBg').onclick = closeSheet;
+
+function promptSheet(title, label, value, cb, okText = 'Save'){
+  sheet(`<h2>${esc(title)}</h2><label class="small dim" for="pIn">${esc(label)}</label><input type="text" id="pIn" value="${esc(value)}" style="margin:6px 0 12px">
+    <div class="row"><button class="ghost grow" id="pNo">Cancel</button><button class="pri grow" id="pOk">${esc(okText)}</button></div>`);
+  const go2 = () => { const v = $('pIn').value.trim(); closeSheet(); cb(v); };
+  $('pOk').onclick = go2; $('pNo').onclick = closeSheet; $('pIn').onkeydown = e => { if (e.key === 'Enter') go2(); };
+  setTimeout(() => $('pIn').focus(), 250);
+}
+function confirmSheet(title, text, okText, cb){
+  sheet(`<h2>${esc(title)}</h2><p class="dim">${esc(text)}</p><div class="row"><button class="ghost grow" id="cNo">Cancel</button><button class="danger grow" id="cOk">${esc(okText)}</button></div>`);
+  $('cNo').onclick = closeSheet; $('cOk').onclick = () => { closeSheet(); cb(); };
+}
+
+function cardSheet(name, ctx, isCmd = false){
+  const c = info(name), d = ctx !== 'coll' ? deckById(ctx) : null;
+  const have = S.coll[name] || 0;
+  sheet(`${c.img ? `<img class="bigCard" src="${esc(c.img)}" alt="${esc(name)}">` : ''}
+    <h2>${esc(name)}</h2>
+    <div class="small dim">${esc(costText(c.cost))} · ${esc(c.type)} ${c.legal !== 'legal' ? `· <b style="color:var(--bad)">${c.legal === 'banned' ? 'Banned in Commander' : 'Not legal in Commander'}</b>` : ''}</div>
+    ${c.text ? `<div class="oracle">${esc(c.text)}</div>` : ''}
+    <div class="small dim" style="margin-bottom:10px">In your collection: <b style="color:var(--ink)">${have}</b></div>
+    <div class="row" style="margin-bottom:8px">
+      <button class="grow sm" id="sCollAdd">+1 to collection</button>
+      ${have ? '<button class="grow sm" id="sCollDec">−1 from collection</button>' : ''}
+    </div>
+    ${d ? `<div class="row" style="margin-bottom:8px">
+      ${isCmd ? '<button class="grow sm danger" id="sUnCmd">Remove as commander</button>'
+        : `${c.canCmd ? '<button class="grow sm" id="sMkCmd">Make commander</button>' : ''}<button class="grow sm danger" id="sDeckDel">Remove from deck</button>`}
+    </div>` : ''}
+    ${S.decks.length ? `<label class="small dim" for="sToDeck">Add to a deck</label><div class="row" style="margin-top:4px"><select id="sToDeck" class="grow">${S.decks.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select><button class="sm pri" id="sToDeckGo">Add</button></div>` : ''}
+    ${c.uri ? `<p class="small" style="margin-top:14px"><a href="${esc(c.uri)}" target="_blank" rel="noopener" style="color:var(--accent)">View on Scryfall ↗</a></p>` : ''}`);
+  const on = (id, f) => { const el = $(id); if (el) el.onclick = f; };
+  on('sCollAdd', () => { addTo('coll', name, 1); toast('Added to collection'); cardSheet(name, ctx, isCmd); });
+  on('sCollDec', () => { addTo('coll', name, -1); cardSheet(name, ctx, isCmd); });
+  on('sMkCmd', () => { if (d.cmd.length >= 2) return toast('Already has two commanders'); delete d.cards[name]; d.cmd.push(name); save(); closeSheet(); render(); });
+  on('sUnCmd', () => { d.cmd = d.cmd.filter(x => x !== name); save(); closeSheet(); render(); });
+  on('sDeckDel', () => { delete d.cards[name]; save(); closeSheet(); render(); });
+  on('sToDeckGo', () => { addTo($('sToDeck').value, name, 1); toast(`Added to ${targetName($('sToDeck').value)}`); });
+  if (!c.type) ensureCards([name]).then(() => { if ($('sheet').classList.contains('on')) cardSheet(name, ctx, isCmd); });
+}
+
+function pickCommander(){
+  const d = deckById(openDeckId);
+  const owned = Object.keys(S.coll).filter(n => info(n).canCmd && !d.cmd.includes(n)).sort();
+  sheet(`<h2>${d.cmd.length ? 'Add a partner or background' : 'Choose your commander'}</h2>
+    <div class="search-wrap"><input type="search" id="pcIn" placeholder="Search any legendary creature…" autocomplete="off"><div class="sugg" id="pcSugg"></div></div>
+    ${owned.length ? `<h3 style="font:600 13px Inter;color:var(--dim);margin:14px 0 4px">From your collection</h3><div class="list">${owned.map(n => `<div class="crow" data-n="${esc(n)}">${thumb(info(n))}<div class="t"><b>${esc(n)}</b><span>${pips(info(n).ci)}</span></div></div>`).join('')}</div>` : ''}`);
+  const pick = n => { delete d.cards[n]; d.cmd.push(n); save(); closeSheet(); ensureCards([n]).then(render); render(); };
+  hookSearch('pcIn', 'pcSugg', pick);
+  $('sheetBody').querySelector('.list')?.addEventListener('click', e => { const r = e.target.closest('.crow'); if (r) pick(r.dataset.n); });
+  setTimeout(() => $('pcIn').focus(), 250);
+}
+
+/* ---------- Export ---------- */
+const FORMATS = {
+  moxfield: { label:'Moxfield / Arena', note:'Paste into Moxfield (Import), Arena, or most deck sites.',
+    make: d => (d.cmd.length ? 'Commander\n' + d.cmd.map(n => `1 ${n}`).join('\n') + '\n\n' : '') + 'Deck\n' + lines(d, '') },
+  archidekt: { label:'Archidekt', note:'Paste into Archidekt’s Import. Commander is tagged.',
+    make: d => d.cmd.map(n => `1x ${n} [Commander]`).concat(lines(d, 'x').split('\n')).filter(Boolean).join('\n') },
+  plain: { label:'Plain list', note:'Commander first, then the 99. Works almost anywhere.',
+    make: d => d.cmd.map(n => `1 ${n}`).concat(lines(d, '').split('\n')).filter(Boolean).join('\n') },
+  mtgo: { label:'MTGO', note:'MTGO puts the commander in the sideboard section.',
+    make: d => lines(d, '') + (d.cmd.length ? '\n\n' + d.cmd.map(n => `1 ${n}`).join('\n') : '') }
+};
+const lines = (d, x) => Object.entries(d.cards).sort((a, b) => a[0].localeCompare(b[0])).map(([n, q]) => `${q}${x} ${n}`).join('\n');
+
+function exportSheet(d){
+  let fmt = S.exportFmt || 'moxfield';
+  const draw = () => {
+    sheet(`<h2>Export ${esc(d.name)}</h2>
+      <div class="seg">${Object.entries(FORMATS).map(([k, f]) => `<button class="chip ${k === fmt ? 'on' : ''}" data-f="${k}">${f.label}</button>`).join('')}</div>
+      <p class="small dim" style="margin:0 0 8px">${esc(FORMATS[fmt].note)}</p>
+      <textarea id="exTxt" readonly>${esc(FORMATS[fmt].make(d))}</textarea>
+      <div class="row" style="margin-top:10px"><button class="pri grow" id="exCopy">Copy</button><button class="ghost" id="exClose">Close</button></div>`);
+    $('sheetBody').querySelector('.seg').onclick = e => { const b = e.target.closest('button'); if (b){ fmt = S.exportFmt = b.dataset.f; save(); draw(); } };
+    $('exCopy').onclick = () => copyText($('exTxt'));
+    $('exClose').onclick = closeSheet;
+  };
+  draw();
+}
+async function copyText(ta){
+  try { await navigator.clipboard.writeText(ta.value); toast('Copied!'); }
+  catch { ta.removeAttribute('readonly'); ta.select(); ta.setSelectionRange(0, 1e6); try { document.execCommand('copy'); toast('Copied!'); } catch { toast('Select the text and copy it'); } ta.setAttribute('readonly', ''); }
+}
+
+/* ---------- Import a pasted list ---------- */
+function parseList(text){
+  const out = { cmd:[], cards:{}, unknown:[] };
+  let section = 'deck';
+  for (let raw of text.split(/\r?\n/)){
+    let l = raw.trim();
+    if (!l || l.startsWith('//') || l.startsWith('#')){ if (!l && section === 'cmd') section = 'deck'; continue; }
+    const head = l.toLowerCase().replace(/[:\s]+$/, '');
+    if (['commander','commanders'].includes(head)){ section = 'cmd'; continue; }
+    if (['deck','mainboard','main','companion','sideboard','maybeboard','about'].includes(head) || /^name /i.test(l)){ section = head === 'sideboard' || head === 'maybeboard' ? 'skip' : 'deck'; continue; }
+    if (section === 'skip') continue;
+    let isCmd = section === 'cmd';
+    if (/\[commander[^\]]*\]|\*cmdr\*/i.test(l)) isCmd = true;
+    l = l.replace(/\[[^\]]*\]/g, '').replace(/\*[A-Za-z]+\*/g, '').replace(/\^[^^]*\^/g, '');
+    const m = l.match(/^(\d+)\s*x?\s+(.+)$/i);
+    let q = 1, name = l;
+    if (m){ q = +m[1]; name = m[2]; }
+    name = name.replace(/\s+\([A-Za-z0-9]{2,6}\)\s*[\w★-]*\s*$/, '').replace(/\s+\*F\*$/i, '').trim();
+    const real = exactName(name) || (fuzzy(name, 1)[0]?.score > .8 ? fuzzy(name, 1)[0].name : null);
+    if (!real){ out.unknown.push(name); continue; }
+    if (isCmd && out.cmd.length < 2) out.cmd.push(real); else out.cards[real] = (out.cards[real] || 0) + q;
+  }
+  return out;
+}
+function importSheet(d){
+  sheet(`<h2>Import into ${esc(d.name)}</h2>
+    <p class="small dim" style="margin-top:0">Paste a decklist from Moxfield, Archidekt, Arena or anywhere. Lines like “1 Sol Ring” or “1x Sol Ring (C21) 263” all work.</p>
+    <textarea id="imTxt" placeholder="Commander&#10;1 Atraxa, Praetors' Voice&#10;&#10;Deck&#10;1 Sol Ring&#10;1 Command Tower"></textarea>
+    <label class="toggle"><input type="checkbox" id="imReplace"> Replace the current cards</label>
+    <label class="toggle"><input type="checkbox" id="imColl"> Also add these cards to my collection</label>
+    <div class="row" style="margin-top:6px"><button class="ghost grow" id="imNo">Cancel</button><button class="pri grow" id="imGo">Import</button></div>`);
+  $('imNo').onclick = closeSheet;
+  $('imGo').onclick = () => {
+    const p = parseList($('imTxt').value);
+    if ($('imReplace').checked){ d.cards = {}; if (p.cmd.length) d.cmd = []; }
+    for (const c of p.cmd) if (!d.cmd.includes(c) && d.cmd.length < 2) d.cmd.push(c);
+    for (const [n, q] of Object.entries(p.cards)) d.cards[n] = (d.cards[n] || 0) + q;
+    if ($('imColl').checked) for (const [n, q] of Object.entries(p.cards).concat(p.cmd.map(c => [c, 1]))) S.coll[n] = (S.coll[n] || 0) + q;
+    save(); closeSheet(); ensureCards([...d.cmd, ...Object.keys(d.cards)]).then(render); render();
+    toast(p.unknown.length ? `Imported. Couldn't find: ${p.unknown.slice(0, 3).join(', ')}${p.unknown.length > 3 ? '…' : ''}` : 'Imported!');
+  };
+}
+
+function deckMenu(d){
+  sheet(`<h2>${esc(d.name)}</h2>
+    <div style="display:grid;gap:8px">
+      <button id="mRename">Rename deck</button>
+      <button id="mImport">Import a decklist</button>
+      <button id="mOwned">Add missing cards to my collection</button>
+      <button id="mCopy">Duplicate deck</button>
+      <button class="danger" id="mDel">Delete deck</button>
+    </div>`);
+  $('mRename').onclick = () => promptSheet('Rename deck', 'Deck name', d.name, v => { if (v){ d.name = v; save(); render(); } });
+  $('mImport').onclick = () => importSheet(d);
+  $('mOwned').onclick = () => {
+    let added = 0;
+    for (const [n, q] of Object.entries(d.cards).concat(d.cmd.map(c => [c, 1]))){ const h = S.coll[n] || 0; if (h < q){ S.coll[n] = q; added += q - h; } }
+    save(); closeSheet(); render(); toast(`Added ${added} cards to your collection`);
+  };
+  $('mCopy').onclick = () => { const c = JSON.parse(JSON.stringify(d)); c.id = 'd' + Date.now().toString(36); c.name += ' (copy)'; S.decks.push(c); save(); openDeckId = c.id; closeSheet(); go('deck'); };
+  $('mDel').onclick = () => confirmSheet('Delete deck?', `“${d.name}” will be gone for good. Your collection isn't touched.`, 'Delete', () => { S.decks = S.decks.filter(x => x !== d); save(); go('decks'); });
+}
+
+/* ---------- Collection export + backup ---------- */
+function collExportSheet(){
+  const list = Object.entries(S.coll).sort((a, b) => a[0].localeCompare(b[0]));
+  const plain = list.map(([n, q]) => `${q} ${n}`).join('\n');
+  const csv = 'Count,Name\n' + list.map(([n, q]) => `${q},"${n.replace(/"/g, '""')}"`).join('\n');
+  let mode = 'plain';
+  const draw = () => {
+    sheet(`<h2>Collection</h2>
+      <div class="seg"><button class="chip ${mode === 'plain' ? 'on' : ''}" data-m="plain">Card list</button><button class="chip ${mode === 'csv' ? 'on' : ''}" data-m="csv">CSV (Moxfield collection)</button></div>
+      <textarea id="ceTxt" readonly>${esc(mode === 'csv' ? csv : plain)}</textarea>
+      <div class="row" style="margin-top:10px"><button class="pri grow" id="ceCopy">Copy</button></div>
+      <h2 style="margin-top:22px">Backup</h2>
+      <p class="small dim" style="margin-top:0">Your cards and decks are saved on this phone only. Save a backup file now and then so you never lose them.</p>
+      <div class="row"><button class="grow" id="bkSave">Save backup file</button><button class="grow" id="bkLoad">Restore backup</button></div>
+      <input type="file" id="bkIn" accept=".json,application/json" class="hide">
+      <h2 style="margin-top:22px">Add a list to collection</h2>
+      <textarea id="ciTxt" placeholder="4 Lightning Bolt&#10;1 Sol Ring" style="min-height:110px"></textarea>
+      <div class="row" style="margin-top:8px"><button class="grow" id="ciGo">Add these cards</button></div>
+      <button class="danger" id="ceClear" style="margin-top:22px;width:100%">Empty my collection</button>`);
+    $('sheetBody').querySelector('.seg').onclick = e => { const b = e.target.closest('button'); if (b){ mode = b.dataset.m; draw(); } };
+    $('ceCopy').onclick = () => copyText($('ceTxt'));
+    $('bkSave').onclick = () => {
+      const blob = new Blob([JSON.stringify({ app:'DeckScans', v:1, saved:new Date().toISOString(), coll:S.coll, decks:S.decks }, null, 1)], { type:'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      const t = new Date(); a.download = `deckscans-backup-${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}.json`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    };
+    $('bkLoad').onclick = () => $('bkIn').click();
+    $('bkIn').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const j = JSON.parse(await f.text()); if (!j.coll || !j.decks) throw 0;
+        confirmSheet('Restore backup?', `This replaces your current collection and decks with the backup from ${j.saved ? new Date(j.saved).toLocaleDateString() : 'that file'}.`, 'Restore', () => { S.coll = j.coll; S.decks = j.decks; save(); render(); toast('Backup restored'); });
+      } catch { toast('That file isn’t a DeckScans backup'); }
+    };
+    $('ciGo').onclick = () => {
+      const p = parseList($('ciTxt').value); let k = 0;
+      for (const [n, q] of Object.entries(p.cards).concat(p.cmd.map(c => [c, 1]))){ S.coll[n] = (S.coll[n] || 0) + q; k += q; }
+      save(); closeSheet(); render(); toast(`Added ${k} cards${p.unknown.length ? ` · couldn't find ${p.unknown.length}` : ''}`);
+    };
+    $('ceClear').onclick = () => confirmSheet('Empty collection?', 'Every card in your collection will be removed. Decks stay. Make a backup first if unsure.', 'Empty it', () => { S.coll = {}; save(); render(); });
+  };
+  draw();
+}
+
+/* =====================================================================
+   START
+   ===================================================================== */
+async function boot(){
+  $('bootRetry').classList.add('hide'); $('bootMsg').textContent = 'Getting the card list from Scryfall…';
+  try {
+    await loadNames();
+    $('boot').remove();
+    render();
+    getWorker().catch(() => {});   // warm up the text reader in the background
+  } catch (e){
+    $('bootMsg').textContent = 'Couldn’t reach Scryfall. Check your internet connection and try again.';
+    $('bootRetry').classList.remove('hide');
+  }
+}
+$('bootRetry').onclick = boot;
+window.DS = { readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS };  // handy for testing
+boot();
+}
+</script>
+</body>
+</html>

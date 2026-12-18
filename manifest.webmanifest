@@ -1,0 +1,11 @@
+{
+  "name": "DeckScans",
+  "short_name": "DeckScans",
+  "description": "Scan Magic cards, track your collection and build Commander decks.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14121f",
+  "theme_color": "#14121f",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}
