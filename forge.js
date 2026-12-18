@@ -1381,6 +1381,11 @@ function runtime(E){
     },
     async ExchangeLifeVariant(p, ctx){ const q = (ctx.tgts || []).find(isPlayer); const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (!q || !s2) return; const t = E.stats(s2).t, life = q.life; q.life = t; (s2.perm ||= []).push({ setT: life, setP: null, p: 0, tg: 0, kw: [] }); E.log(`${q.name}'s life becomes ${t}`, ctx.p.i); },
     async ChooseEvenOdd(p, ctx){ const v = E.ai(ctx.p) ? 'Odd' : ['Odd', 'Even'][await E.askOption(ctx.p, 'Choose odd or even', ['Odd', 'Even'])]; ctx.chosen = Object.assign({}, ctx.chosen, { parity: v }); E.log(`${ctx.p.name} chooses ${v.toLowerCase()}`, ctx.p.i); },
+    async Planeswalk(p, ctx){ await E.planeswalk?.(ctx.p); },
+    async ChaosEnsues(p, ctx){ E.event('chaos', { player: ctx.p }); },
+    async RollPlanarDice(p, ctx){ await E.planarRoll?.(ctx.p, true); },
+    async SetInMotion(p, ctx){ await E.setInMotion?.(ctx.p); },
+    async Abandon(p, ctx){ await E.abandon?.(ctx.src); },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
       for (const q of who){ q.rad = (q.rad || 0) + amount(p.Num ?? 1, ctx); E.log(`☢️ ${q.name} gets ${amount(p.Num ?? 1, ctx)} rad counters`, q.i); }
@@ -1481,9 +1486,9 @@ function runtime(E){
     async RemoveCounterAll(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of E.allPerms().filter(o => valid(p.ValidCards || 'Card', o, ctx))) E.addCounter(o, type, -999); },
     async AddOrRemoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, ctrlOf(o) === ctx.p ? 1 : -1); },
     async PutSticker(){}, async OpenAttraction(){}, async ChangeText(){}, async Meld(){}, async ControlPlayer(){}, async ChangeCombatants(){},
-    async ChaosEnsues(){}, async UnlockDoor(){}, async BidLife(){},
-    async Spellbook(){},  async RunChaos(){}, async SetInMotion(){}, async Abandon(){},
-    async Subgame(){}, async Planeswalk(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
+    async UnlockDoor(){}, async BidLife(){},
+    async Spellbook(){},  async RunChaos(){}, 
+    async Subgame(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
     async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + RNG.id(), name: n }); },
     async Camouflage(){}, async Collect(){}, async Forage(p, ctx){ const q = ctx.p; if (q.gy.length >= 3) q.ex.push(...q.gy.splice(0, 3)); },
     async Harness(){}, async Offspring(){}, async PlayLandVariant(){}, async ClassLevelUp(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2) s2.classLevel = (s2.classLevel || 1) + 1; },
@@ -1594,6 +1599,7 @@ function runtime(E){
   function staticOn(mode, test){
     for (const q of E.G().players) for (const m of q.bf){ const C = E.def(m.name).forge; if (!C) continue; for (const S of C.S){ if (!String(S.Mode).split(',').includes(mode)) continue; const ctx = { C, src: m, srcPerm: m, p: q, remembered: [] }; if (!condOK(S, ctx)) continue; if (test(S, ctx)) return true; } }
     for (const eff of E.G().effects || []) for (const S of eff.statics || []){ if (!String(S.Mode).split(',').includes(mode)) continue; const ctx = { C: eff.C, src: eff.src, p: P(eff.ctrl), remembered: eff.remembered || [] }; if (test(S, ctx)) return true; }
+    for (const co of E.commandObjects ? E.commandObjects() : []){ const C = E.def(co.name).forge; if (!C) continue; for (const S of C.S){ if (!String(S.Mode).split(',').includes(mode)) continue; const ctx = { C, src: co, srcPerm: null, p: P(co.ctrl), remembered: co.remembered || [] }; if (!condOK(S, ctx)) continue; if (test(S, ctx)) return true; } }
     return false;
   }
   // Apply replacement effects to an event. data is changed in place; returns data.
@@ -1759,6 +1765,12 @@ function runtime(E){
       case 'DayTimeChanges': return ev.type === 'daynight';
       case 'PayCumulativeUpkeep': return ev.type === 'cumPaid' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'ExcessDamage': return ev.type === 'excess' && (!T.ValidTarget || valid(T.ValidTarget, ev.card, ctx));
+      case 'ChaosEnsues': return ev.type === 'chaos';
+      case 'PlaneswalkedTo': return ev.type === 'planeswalkTo' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
+      case 'PlaneswalkedFrom': return ev.type === 'planeswalkFrom' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
+      case 'PlanarDice': return ev.type === 'planarDie' && (!T.Result || T.Result === ev.result);
+      case 'SetInMotion': return ev.type === 'setInMotion' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
+      case 'Abandoned': return ev.type === 'abandoned' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
       case 'Clashed': return ev.type === 'clash' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.Won == null || String(ev.won) === String(T.Won).toLowerCase());
       case 'FlippedCoin': return ev.type === 'flipcoin' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx)) && (T.ValidResult == null || (T.ValidResult === 'Win') === !!ev.won);
       case 'ManaExpend': return ev.type === 'expend' && ev.amount === +T.Amount && (!T.Player || vmatch(T.Player, ev.player, ctx));
@@ -1812,6 +1824,11 @@ function runtime(E){
       }
       // cards that trigger from the graveyard
       for (const c of q.gy){ const C = E.def(c.name).forge; if (!C || !C.T.some(T => /Graveyard/.test(T.TriggerZones || ''))) continue; for (const T of C.T){ if (!/Graveyard/.test(T.TriggerZones || '')) continue; const ctx = { C, src:c, p:q, remembered:[] }; if (trigMatches(T, ev, { zone:'Graveyard' }, ctx)) out.push({ T, C, ctx }); } }
+    }
+    // command-zone objects: the current plane, ongoing schemes
+    for (const co of E.commandObjects ? E.commandObjects() : []){
+      const C = E.def(co.name).forge; if (!C) continue; const q = P(co.ctrl); if (!q) continue;
+      for (const T of C.T){ if (T.Static === 'True') continue; const ctx = { C, src: co, srcPerm: null, p: q, remembered: co.remembered || [], chosen: co.chosen || {} }; if (trigMatches(T, ev, { zone: 'Command' }, ctx)) out.push({ T, C, ctx }); }
     }
     // the card that just moved can trigger on its own move ("when this dies")
     if (ev.type === 'zone' && ev.from === 'Battlefield' && ev.card){
@@ -1867,6 +1884,7 @@ function runtime(E){
       for (const S of C.S) consider(S, ctx);
     }
     for (const eff of G.effects || []){ const ctx = { C: eff.C, src: eff.src, p: P(eff.ctrl), remembered: eff.remembered, chosen: eff.chosen }; for (const S of eff.statics) consider(S, ctx); }
+    for (const co of E.commandObjects ? E.commandObjects() : []){ const C = E.def(co.name).forge; if (!C) continue; const ctx = { C, src: co, srcPerm: null, p: P(co.ctrl), remembered: co.remembered || [], chosen: co.chosen || {} }; for (const S of C.S) consider(S, ctx); }
     return out;
   }
   function applyStatics(m, st){

@@ -2202,7 +2202,72 @@ async function botInstants(p){
 /* ---------------------------------------------------------------------
    Turn loop
    --------------------------------------------------------------------- */
+async function setupFormats(){
+  if (!G.planechase && G.archenemy == null) return;
+  let ex = null; try { ex = await (await fetch('forge/extras.json')).json(); } catch {}
+  if (!ex) return;
+  if (G.planechase){
+    const deck = RNG.shuffle([...ex.planes]).slice(0, 18).concat(RNG.shuffle([...ex.phenomena]).slice(0, 2));
+    RNG.shuffle(deck);
+    try { await DS.ensureCards(deck); await F.load(deck); } catch {}
+    G.planarDeck = deck;
+    while (G.planarDeck.length && (def(G.planarDeck[0]).forge?.types || []).includes('Phenomenon')) G.planarDeck.push(G.planarDeck.shift());
+    const first = G.planarDeck.shift();
+    G.plane = { uid: 'plane' + uid(), name: first, remembered: [], chosen: {} };
+    log(`🌐 Planechase: the game starts on ${nm(first)}`, 0);
+    event('planeswalkTo', { card: G.plane });
+  }
+  if (G.archenemy != null){
+    const a = P(G.archenemy); const deck = RNG.shuffle([...ex.schemes]).slice(0, 20);
+    try { await DS.ensureCards(deck); await F.load(deck); } catch {}
+    a.schemeDeck = deck; G.schemes = [];
+    log(`😈 ${a.name} is the Archenemy`, a.i);
+  }
+  await runTriggers();
+}
+async function planeswalk(p){
+  if (!G.plane) return;
+  const old = G.plane; event('planeswalkFrom', { card: old });
+  G.planarDeck.push(old.name);
+  const next = G.planarDeck.shift();
+  G.plane = { uid: 'plane' + uid(), name: next, remembered: [], chosen: {} };
+  log(`🌐 ${p.name} planeswalks to ${nm(next)}`, p.i);
+  event('planeswalkTo', { card: G.plane });
+  await runTriggers();
+}
+async function planarRoll(p, free){
+  if (!G.plane) return false;
+  const cost = free ? 0 : (p.planarRolls || 0);
+  if (cost){ const plan = planPayment(p, { g: cost, col: [], hy: [], x: 0 }, 0); if (!plan) return false; pay(p, plan); }
+  if (!free) p.planarRolls = (p.planarRolls || 0) + 1;
+  const [r] = await rollDice(p, 6, 1, 'Roll the planar die', [{ lo: 1, hi: 1, text: 'Chaos — the plane\'s chaos ability happens' }, { lo: 2, hi: 5, text: 'Blank' }, { lo: 6, hi: 6, text: 'Planeswalk to the next plane' }]);
+  const result = r === 1 ? 'Chaos' : r === 6 ? 'Planeswalk' : 'Blank';
+  log(`🎲 ${p.name} rolls the planar die: ${result.toLowerCase()}`, p.i);
+  event('planarDie', { player: p, result });
+  if (result === 'Chaos') event('chaos', { player: p });
+  await runTriggers();
+  if (result === 'Planeswalk') await planeswalk(p);
+  return true;
+}
+async function setInMotion(p){
+  if (!p.schemeDeck?.length) return;
+  const name = p.schemeDeck.shift(), obj = { uid: 'scheme' + uid(), name, ctrl: p.i, remembered: [], chosen: {} };
+  const f0 = def(name).forge, ongoing = [...(f0?.sup || []), ...(f0?.types || [])].includes('Ongoing') || /Ongoing/.test(def(name).type || '');
+  G.schemes.push(obj);
+  log(`😈 ${p.name} sets ${nm(name)} in motion`, p.i);
+  event('setInMotion', { card: obj, player: p });
+  await runTriggers();
+  if (!ongoing){ G.schemes = G.schemes.filter(x => x !== obj); p.schemeDeck.push(name); }
+}
+async function abandon(obj){
+  if (!obj || !G.schemes) return;
+  G.schemes = G.schemes.filter(x => x !== obj && x.uid !== obj.uid);
+  const a = P(obj.ctrl); if (a?.schemeDeck) a.schemeDeck.push(obj.name);
+  log(`${nm(obj.name)} is abandoned`, obj.ctrl);
+  event('abandoned', { card: obj });
+}
 async function runGame(){
+  await setupFormats();
   // mulligans
   for (const p of G.players){
     draw(p, 7);
@@ -2298,11 +2363,14 @@ async function takeTurn(p){
     log(`☢️ ${p.name} mills ${milled.length} from radiation${nonland ? `, loses ${nonland} life` : ''}`, p.i);
     if (milled.length) event('mill', { player: p, cards: milled });
   }
+  if (G.archenemy === p.i) await setInMotion(p);
+  p.planarRolls = 0;
   for (const nm0 of p.paradigms || []) if (ai(p) || await askYes(p, `Paradigm: cast a copy of ${nm(nm0)}?`)) await E.copySpell(p, { uid: uid(), name: nm0 });
   for (const m of p.bf) queueTriggers(p, m, 'main');
   event('phase', { phase: 'main1', player: p });
   for (const m of p.bf) if (def(m.name).saga && m.cn) forgeQueue.push({ saga: true, m, p });
   await runTriggers();
+  if (G.plane && ai(p)) await planarRoll(p);
   if (p.bot || G.autopilot) await botMain(p); else await humanPhase(p, 'main1');
   if (G.over || p.lost) return;
   let combats = 1;
@@ -2398,6 +2466,8 @@ const E = {
   askCard: (p, cards, title, optional) => askCard(p, cards, title, optional),
   askYes: (p, q) => askYes(p, q),
   rollDice, flipCoin, askOption, askText, askPile, askOrder, sortTop,
+  commandObjects: () => G ? [...(G.plane ? [Object.assign(G.plane, { ctrl: G.active })] : []), ...(G.schemes || [])] : [],
+  planeswalk, planarRoll, setInMotion, abandon,
   ensureCard: async n => { try { await DS.ensureCards([n]); await F.load([n]); } catch {} },
   venture, takeInitiative, ringTempts, isBearer, phaseOut, setDayNight, turnFaceUp, faceDownKey,
   askNumber: (t, a, b, v) => askNumber(t, a, b, v),
@@ -2499,7 +2569,7 @@ async function precons(){
   if (PRECONS) return PRECONS;
   const r = await fetch('precons.json'); PRECONS = await r.json(); return PRECONS;
 }
-const setup = { mine: null, bots: [{ kind:'precon', idx:null }], askMode:'all' };
+const setup = { mine: null, bots: [{ kind:'precon', idx:null }], askMode:'all', planechase: false, archenemy: 'none' };
 
 function drawPlay(){
   const root = $('playRoot');
@@ -2516,6 +2586,9 @@ function drawPlay(){
       <label class="small dim">Opponents</label>
       <div class="seg" id="pN" style="margin:4px 0 8px">${[1, 2, 3].map(n => `<button class="chip ${setup.bots.length === n ? 'on' : ''}" data-n="${n}">${n} bot${n > 1 ? 's' : ''}</button>`).join('')}</div>
       <div id="pBots" class="deckpick"></div>
+      <label class="small dim" style="display:block;margin-top:12px">Extra formats</label>
+      <div class="seg" id="pPlane" style="margin-top:4px"><button class="chip ${setup.planechase ? 'on' : ''}" data-v="1">🌐 Planechase</button></div>
+      <div class="seg" id="pArch" style="margin-top:6px">${[['none', 'No Archenemy'], ['me', '😈 I\'m the Archenemy'], ['bot', '😈 A bot is']].map(([k, l]) => `<button class="chip ${setup.archenemy === k ? 'on' : ''}" data-k="${k}">${l}</button>`).join('')}</div>
       <label class="small dim" style="display:block;margin-top:12px">Card text the app can't run</label>
       <div class="seg" id="pAsk" style="margin-top:4px">${[['all', 'Ask me for every card'], ['mine', 'Ask me for my cards only'], ['never', 'Skip it']].map(([k, l]) => `<button class="chip ${setup.askMode === k ? 'on' : ''}" data-k="${k}">${l}</button>`).join('')}</div>
       <button class="pri" id="pCheck" style="width:100%;margin-top:14px">Check decks</button>
@@ -2538,6 +2611,8 @@ function drawPlay(){
   setup.mine = $('pMine').value;
   drawMinePre();
   $('pN').onclick = e => { const b = e.target.closest('button'); if (!b) return; const n = +b.dataset.n; while (setup.bots.length < n) setup.bots.push({ kind:'precon', idx:null }); setup.bots.length = n; drawPlay(); };
+  $('pPlane').onclick = () => { setup.planechase = !setup.planechase; $('pPlane').querySelector('button').classList.toggle('on', setup.planechase); };
+  $('pArch').onclick = e => { const b = e.target.closest('button'); if (!b) return; setup.archenemy = b.dataset.k; $('pArch').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
   $('pAsk').onclick = e => { const b = e.target.closest('button'); if (!b) return; setup.askMode = b.dataset.k; $('pAsk').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
   drawBots();
   $('pCheck').onclick = checkDecks;
@@ -2636,6 +2711,8 @@ function startGame(decks, autopilot){
   pendingTriggers.length = 0;
   G = { players: decks.map((d, i) => newPlayer(i, i ? shortName(d) : 'You', d.list, d.cmds, i > 0)), turn: 1, round: 1, active: 0, phase: 'setup', log: [], over: false, monarch: null, askMode: setup.askMode, autopilot, live: true, deckNames: decks.map(d => d.name), effects: [], delayed: [], giveBack: [] };
   if (autopilot) G.players[0].name = 'You (bot)';
+  G.planechase = !!setup.planechase;
+  G.archenemy = setup.archenemy === 'me' ? 0 : setup.archenemy === 'bot' ? 1 + RNG.int(G.players.length - 1) : null;
   G.speed = DS.S().playSpeed || 450;
   drawGame();
   runGame().catch(e => { console.error(e); log('⚠️ The engine hit an error: ' + e.message); G.over = true; draw_(); });
@@ -2696,7 +2773,7 @@ function drawGame(){
     <div class="logline" id="plLog">${esc(G.log.slice(-1)[0]?.msg || '')}</div>
     ${UI.prompt ? `<div class="zone" style="border-color:var(--accent)"><b>${esc(UI.prompt)}</b></div>` : ''}
     ${blkMode ? `<div class="zone" style="border-color:var(--bad)"><h4>Attacking you — tap an attacker, then tap your blocker</h4><div class="cards">${blkMode.attackers.map(a => permHtml(a, (blkMode.pick === a.uid ? 'on ' : '') + 'atk')).join('')}</div></div>` : ''}
-    <div class="zone"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure || c.plotted != null || c.warped) ? `<button class="sm ghost" id="plAdv">From exile (${me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped).length})</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
+    <div class="zone"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure || c.plotted != null || c.warped) ? `<button class="sm ghost" id="plAdv">From exile (${me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped).length})</button>` : ''}${G.plane ? `<button class="sm ghost" id="plPlane">🌐 ${esc(nm(G.plane.name))}</button>` : ''}${(G.schemes || []).length || G.archenemy != null ? `<button class="sm ghost" id="plSch">😈 ${(G.schemes || []).length}</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
     ${me.cz.length ? `<div class="zone"><h4>Command zone</h4><div class="cards">${me.cz.map(c => `<button class="pc ${canCast(me, c, true) && myMain() ? 'cast' : ''}" data-cz="${esc(c.uid)}">${cardImg(c.name)}<span class="badge">+${cmdTax(me, c.name)}</span></button>`).join('')}</div></div>` : ''}
     <div class="zone"><h4>Creatures</h4><div class="cards" id="plCre">${cre.map(m => permHtml(m, atkSet?.has(m.uid) ? 'atk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : '')).join('') || '<span class="small dim">None</span>'}</div></div>
     ${other.length ? `<div class="zone"><h4>Other permanents</h4><div class="cards">${other.map(m => permHtml(m)).join('')}</div></div>` : ''}
@@ -2708,6 +2785,8 @@ function drawGame(){
   $('plLog').onclick = logSheet;
   $('plTools').onclick = () => toolsSheet();
   if ($('plGy')) $('plGy').onclick = () => gySheet();
+  if ($('plPlane')) $('plPlane').onclick = () => { const d0 = def(G.plane.name); DS.sheet(`${d0.img ? `<img class="bigCard" src="${esc(d0.img)}" alt="">` : ''}<h2>${esc(d0.name)}</h2>${d0.text ? `<div class="oracle">${esc(d0.text)}</div>` : ''}<button class="pri" id="ppRoll" style="width:100%;margin-top:12px" ${myMain() ? '' : 'disabled'}>🎲 Roll the planar die${you().planarRolls ? ` (costs ${you().planarRolls})` : ' (free)'}</button>`); $('ppRoll').onclick = async () => { DS.closeSheet(); if (!(await planarRoll(you()))) DS.toast('Not enough mana'); draw_(); }; };
+  if ($('plSch')) $('plSch').onclick = () => { const list = G.schemes || []; DS.sheet(`<h2>Ongoing schemes</h2><div class="cards">${list.map(o => `<span class="pc">${cardImg(o.name)}</span>`).join('') || '<span class="small dim">None right now</span>'}</div>${G.archenemy != null ? `<p class="small dim">${esc(P(G.archenemy).name)} is the Archenemy · ${P(G.archenemy).schemeDeck?.length || 0} schemes left</p>` : ''}`); };
   if ($('plAdv')) $('plAdv').onclick = () => { const list = me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped); DS.sheet(`<h2>On an adventure</h2><div class="cards">${list.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div><p class="small dim">Tap a card to cast it from exile.</p>`); $('sheetBody').onclick = async e => { const b = e.target.closest('[data-i]'); if (!b) return; const c = list[+b.dataset.i]; if (c.plotted != null){ if (!myMain() || c.plotted >= G.turn) return DS.toast('Plotted cards are cast free on a later turn, in your main phase'); DS.closeSheet(); delete c.plotted; await cast(me, c, false, 'plot'); return draw_(); } if (!myMain() || !canCast(me, c, false)) return DS.toast(myMain() ? 'Not enough mana' : 'Cast it on your turn'); DS.closeSheet(); delete c.warped; await cast(me, c, false); draw_(); }; };
   root.querySelectorAll('[data-u]').forEach(b => b.onclick = () => onPerm(findPerm(b.dataset.u)));
   root.querySelectorAll('[data-h]').forEach(b => b.onclick = () => onHand(me.hand.find(c => c.uid === b.dataset.h)));
