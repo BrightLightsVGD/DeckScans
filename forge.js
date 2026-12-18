@@ -318,6 +318,9 @@ function runtime(E){
       case 'IsCommander': return !!o.isCmd || (ownerOf(o)?.cmdNames || []).includes(o.name);
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
+      case 'IsRingbearer': return E.isBearer(o);
+      case 'faceDown': case 'FaceDown': return !!o.hidden;
+      case 'faceUp': case 'FaceUp': return !o.hidden;
       case 'IsNotMonstrous': return !o.monstrous;
       case 'IsImprinted': return (ctx.imprinted || []).some(r => r.uid === o.uid);
       case 'IsTriggerRemembered': return true;
@@ -446,6 +449,7 @@ function runtime(E){
     if ((m = s.match(/^ReplaceCount\$(\w+)/))) return ctx.repl?.amount ?? 1;
     if ((m = s.match(/^TriggerCount\$(\w+)/))){ const t = ctx.trig || {}; return t[m[1].charAt(0).toLowerCase() + m[1].slice(1)] ?? t.amount ?? 1; }
     if ((m = s.match(/^Remembered\$Amount/))) return (ctx.remembered || []).length;
+    if (/^DungeonsCompleted\$Amount/.test(s)) return ctx.p?.dungeonsDone || 0;
     if (!(m = s.match(/^Count\$(\w+)\s*(.*)$/))) return 1;
     const k = m[1], rest = m[2] || '';
     const me = ctx.p, G = E.G();
@@ -490,6 +494,8 @@ function runtime(E){
       case 'TotalOppPoisonCounters': case 'OppCountersPoison': return E.opps(me).reduce((a, q) => a + (q.poison || 0), 0);
       case 'YourCountersPoison': return me.poison || 0;
       case 'YourCountersEnergy': return (me.pc || {}).ENERGY || 0;
+      case 'DungeonsCompleted': case 'YouCompletedDungeons': return me.dungeonsDone || 0;
+      case 'Initiative': return E.G().initiative === me.i ? 1 : 0;
       case 'YourCountersExperience': return (me.pc || {}).EXPERIENCE || 0;
       case 'YourCountersRad': return me.rad || 0;
       case 'LeftGraveyardThisTurn': return G.leftGyTurn || 0;
@@ -1077,7 +1083,7 @@ function runtime(E){
       const list = from?.length ? from : ctx.p.lib.splice(0, amount(p.Amount ?? 1, ctx));
       for (const c of list){
         for (const q of E.G().players) for (const z of ['lib','hand','gy','ex']){ const i = q[z].indexOf(c); if (i >= 0) q[z].splice(i, 1); }
-        const m = E.enterBattlefield(ctx.p, { uid: c.uid, name: E.tokenFromForge('manifest', null, { p:2, t:2 }) }, {});
+        const m = E.enterBattlefield(ctx.p, { uid: c.uid, name: E.faceDownKey(!!p._ward) }, {});
         m.hidden = c; m.token = false;
         if (p.RememberManifested === 'True') ctx.remembered.push(m);
         E.log(`${ctx.p.name} manifests a card face down`, ctx.p.i);
@@ -1212,6 +1218,36 @@ function runtime(E){
       q.lib.unshift(...ordered);
       if (p.MayShuffle === 'True' && !E.ai(ctx.p) && await E.askYes(ctx.p, 'Shuffle the library instead?')) E.shuffle(q.lib);
     },
+    async Venture(p, ctx){ for (const q of (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer)) await E.venture(q, false); },
+    async TakeInitiative(p, ctx){ for (const q of defined(p.Defined || 'You', ctx).filter(isPlayer)) await E.takeInitiative(q); },
+    async RingTemptsYou(p, ctx){ await E.ringTempts(ctx.p); },
+    async Phases(p, ctx){
+      for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.phaseOut(o);
+    },
+    async DayTime(p, ctx){ E.setDayNight(p.Value || 'Day'); },
+    async SkipPhase(p, ctx){
+      const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
+      const ph = /Untap/i.test(p.Step || p.Phase || '') ? 'untap' : /Draw/i.test(p.Step || p.Phase || '') ? 'draw' : /Combat/i.test(p.Phase || p.Step || '') ? 'combat' : null;
+      if (!ph) return;
+      for (const q of who){ (E.G().skips ||= []).push({ i: q.i, phase: ph }); E.log(`${q.name} will skip their next ${ph} step`, q.i); }
+    },
+    async MustBlock(p, ctx){
+      const self = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid);
+      let blockers = p.ValidCreature ? E.allPerms().filter(o => valid(p.ValidCreature, o, ctx)) : (ctx.tgts || []).filter(isPerm);
+      if (!blockers.length && p.Defined) blockers = defined(p.Defined, ctx).filter(isPerm);
+      const attacker = p.DefinedAttacker ? defined(p.DefinedAttacker, ctx).find(isPerm) : (p.ValidCreature ? null : self);
+      for (const b of blockers){ b.mustBlock = { turn: E.G().turn, attacker: attacker?.uid || null }; }
+    },
+    async ChangeTargets(p, ctx){
+      // a spell on the stack that targets you or your things is redirected to another legal target
+      const G = E.G(), sp = (G.stack || []).slice().reverse().find(c => c !== ctx.src && c.tgts?.length);
+      if (!sp || !sp.tgts?.length) return;
+      const old = sp.tgts[0], foes = G.players.filter(q => q !== ctx.p && !q.lost);
+      let nu = null;
+      if (isPlayer(old)) nu = E.ai(ctx.p) ? foes[0] : (await E.askTarget(ctx.p, [], foes, 'Change the target to', true))?.player;
+      else { const pool = E.allPerms().filter(o => o !== old && E.def(o.name).creature === E.def(old.name).creature && ctrlOf(o) !== ctx.p); nu = E.ai(ctx.p) ? pool.sort((a, b) => E.threat(b) - E.threat(a))[0] : (await E.askTarget(ctx.p, pool, [], 'Change the target to', true))?.perm; }
+      if (nu){ sp.tgts[0] = nu; E.log(`${E.def(ctx.src.name).name} changes the target of ${E.def(sp.name).name}`, ctx.p.i); }
+    },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
       for (const q of who){ q.rad = (q.rad || 0) + amount(p.Num ?? 1, ctx); E.log(`☢️ ${q.name} gets ${amount(p.Num ?? 1, ctx)} rad counters`, q.i); }
@@ -1230,12 +1266,12 @@ function runtime(E){
       }
       E.log('⚖️ Balance', ctx.p.i);
     },
-    async Nothing(){}, async BlankLine(){}, async SkipPhase(){}, async ChooseDirection(){}, async DayTime(){}, async TimeTravel(){},
+    async Nothing(){}, async BlankLine(){}, async ChooseDirection(){}, async TimeTravel(){},
     async Assimilate(){}, async Empower(){}, async PermanentCreature(){}, async PermanentNoncreature(){}, async ControlSpell(){}, async ExchangeZone(){}, async ChooseEvenOdd(){},
     async DamageResolve(){}, async ManaReflected(p, ctx){ ctx.p.floating = (ctx.p.floating || 0) + 1; },
     async ReplaceEffect(){}, async ReplaceCounter(){}, async ReplaceToken(){}, async ReplaceDamage(){}, async ReplaceMana(){},
     async Regeneration(p, ctx){ return API.Regenerate(p, ctx); },
-    async Cloak(p, ctx){ return API.Manifest(p, ctx); },
+    async Cloak(p, ctx){ return API.Manifest(Object.assign({}, p, { _ward: true }), ctx); },
     async HealDamage(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) o.dmg = 0; },
     async CopySpellAbility(p, ctx){
       let spells = ctx.tgts?.length ? ctx.tgts : defined(p.Defined || 'TriggeredSpellAbility', ctx);
@@ -1585,7 +1621,14 @@ function runtime(E){
       case 'Crewed': case 'BecomesCrewed': return ev.type === 'crew' && (!T.ValidVehicle || valid(T.ValidVehicle, ev.card, ctx)) && (!T.ValidCrew || true);
       case 'ExcessDamage': return false;
       case 'Exerted': return ev.type === 'exert' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
-      case 'TurnFaceUp': case 'Mutates': return false;
+      case 'TurnFaceUp': return ev.type === 'faceup' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'Mutates': return ev.type === 'mutate' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'DayTimeChanges': return ev.type === 'daynight';
+      case 'DungeonCompleted': return ev.type === 'dungeonDone' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'RoomEntered': return ev.type === 'room' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'RingTemptsYou': return ev.type === 'ring' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'PhaseOut': return ev.type === 'phaseout' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'PhaseIn': return ev.type === 'phasein' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'BecomeMonstrous': return ev.type === 'monstrous' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'MilledOnce': case 'Milled': return ev.type === 'mill' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
       case 'AbilityResolves': return ev.type === 'ability' && (!T.ValidSource || valid(T.ValidSource, ev.card, ctx));
