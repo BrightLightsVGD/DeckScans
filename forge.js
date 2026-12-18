@@ -14,6 +14,27 @@
 /* ---------------------------------------------------------------------
    Loading
    --------------------------------------------------------------------- */
+/* ---------------------------------------------------------------------
+   Randomness: the browser's cryptographic generator, unbiased
+   (rejection sampling, so every die face is exactly equally likely)
+   --------------------------------------------------------------------- */
+const cryptoObj = (typeof globalThis !== 'undefined' && globalThis.crypto) || (typeof require === 'function' ? require('crypto').webcrypto : null);
+const RNG = {
+  int(n){
+    n = Math.floor(n); if (!(n > 1)) return 0;
+    const lim = Math.floor(0x100000000 / n) * n, b = new Uint32Array(1);
+    let x; do { cryptoObj.getRandomValues(b); x = b[0]; } while (x >= lim);
+    return x % n;
+  },
+  float(){ const b = new Uint32Array(2); cryptoObj.getRandomValues(b); return (b[0] * 2 ** 21 + (b[1] >>> 11)) / 2 ** 53; },
+  die(sides){ return 1 + RNG.int(sides); },
+  coin(){ return RNG.int(2) === 1; },
+  pick(a){ return a[RNG.int(a.length)]; },
+  shuffle(a){ for (let i = a.length - 1; i > 0; i--){ const j = RNG.int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; },
+  id(){ return RNG.int(2 ** 32).toString(36) + RNG.int(2 ** 32).toString(36); }
+};
+root.RNG = RNG;
+
 const SHARDS = 1024;
 function fnv(s){
   let h = 0x811c9dc5;
@@ -121,7 +142,7 @@ const API_OK = new Set(['Draw','Discard','Mill','GainLife','LoseLife','DealDamag
   'ExchangePower','SwitchPT','ClassLevelUp','Crew','Saddle','Suspect','Collect','Forage','Offspring','Harness','PlayLandVariant','Exert','Trigger','Subgame','Planeswalk','Ante',
   'ActivateAbility','EndCombatPhase','ReorderZone','GameDrawn','ChangeX','SwitchBlock','Block']);
 const API_NOOPISH = new Set(['Reveal','LookAt','RevealHand','ChangeTargets','MustBlock','FlipACoin','Venture','RingTemptsYou',
-  'TakeInitiative','Phases','MultiplePiles','TwoPiles','Planeswalk']);
+  'TakeInitiative','Phases','Planeswalk']);
 const TRIG_OK = new Set(['ChangesZone','ChangesZoneAll','Phase','Attacks','AttackersDeclared','AttackersDeclaredOneTarget','Blocks','AttackerBlocked','DamageDone',
   'DamageDoneOnce','DamageAll','DamagePreventedOnce','SpellCast','SpellCastOrCopy','SpellAbilityCast','Drawn','LifeGained','LifeLost','LifeLostAll','Sacrificed','TokenCreated',
   'CounterAddedOnce','CounterAdded','Taps','NewMonarch','AttackerUnblocked','AttackerBlockedOnce','BecomesTarget','Explored','Investigated',
@@ -468,6 +489,9 @@ function runtime(E){
       case 'CountersAddedThisTurn': return G.countersTurn || 0;
       case 'TotalOppPoisonCounters': case 'OppCountersPoison': return E.opps(me).reduce((a, q) => a + (q.poison || 0), 0);
       case 'YourCountersPoison': return me.poison || 0;
+      case 'YourCountersEnergy': return (me.pc || {}).ENERGY || 0;
+      case 'YourCountersExperience': return (me.pc || {}).EXPERIENCE || 0;
+      case 'YourCountersRad': return me.rad || 0;
       case 'LeftGraveyardThisTurn': return G.leftGyTurn || 0;
       case 'TotalDamageDoneByThisTurn': return G.damageTurn || 0;
       case 'MostCardName': { const c = {}; for (const o of me.bf) c[o.name] = (c[o.name] || 0) + 1; return Math.max(0, ...Object.values(c)); }
@@ -692,6 +716,7 @@ function runtime(E){
     ctx.remembered ||= [];
     if (condOK(p, ctx)){
       let go = true;
+      if (p.Optional === 'True' && !p.OptionalDecider && !E.ai(ctx.p) && !/^(Play|ChangeZone|Dig|DigUntil)$/.test(sa.api)){ go = await E.askYes(ctx.p, `${E.def(ctx.src.name).name}: ${clean(p.SpellDescription || p.StackDescription || sa.api)}?`); }
       if (p.OptionalDecider){ const who = defined(p.OptionalDecider, ctx)[0] || ctx.p; go = E.ai(who) ? true : await E.askYes(who, `${E.def(ctx.src.name).name}: ${clean(p.SpellDescription || p.StackDescription || sa.api)}?`); }
       if (go && p.UnlessCost){
         const payers = defined(p.UnlessPayer || 'TargetedController', ctx).filter(isPlayer);
@@ -846,7 +871,7 @@ function runtime(E){
         E.log(`${E.def(self.name).name} becomes monstrous`, ctx.p.i); E.event('monstrous', { card: self, amount: n }); return;
       }
       const type = (p.CounterType || 'P1P1').toUpperCase(), n = amount(p.CounterNum ?? 1, ctx);
-      for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, n);
+      for (const o of targetsOr(p, ctx, 'Self').filter(o => isPerm(o) || isPlayer(o))) E.addCounter(o, type, n);
     },
     async PutCounterAll(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(), n = amount(p.CounterNum ?? 1, ctx); for (const o of E.allPerms().filter(o => valid(p.ValidCards, o, ctx))) E.addCounter(o, type, n); },
     async RemoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(), n = p.CounterNum === 'All' ? 99 : amount(p.CounterNum ?? 1, ctx); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, -n); },
@@ -870,8 +895,24 @@ function runtime(E){
     async UntapAll(p, ctx){ for (const o of E.allPerms().filter(o => valid(p.ValidCards, o, ctx))) o.tapped = false; },
     async Mana(p, ctx){ ctx.p.floating = (ctx.p.floating || 0) + amount(p.Amount ?? 1, ctx); },
     async Counter(p, ctx){ ctx.countered = true; },
-    async Scry(p, ctx){ ctx.p.scryTurn = (ctx.p.scryTurn || 0) + 1; E.event('scry', { player: ctx.p }); },
-    async Surveil(p, ctx){ E.event('surveil', { player: ctx.p }); const n = amount(p.Amount ?? 1, ctx); for (let i = 0; i < n && ctx.p.lib.length; i++){ const c = ctx.p.lib[0]; if (E.def(c.name).land && ctx.p.bf.filter(o => E.def(o.name).land).length > 6) ctx.p.gy.push(ctx.p.lib.shift()); } },
+    async Scry(p, ctx){
+      const q = ctx.p, n = Math.min(amount(p.ScryNum ?? p.Amount ?? 1, ctx), q.lib.length); if (!n) return;
+      const top = q.lib.splice(0, n);
+      const { keep, away } = await E.sortTop(q, top, `Scry ${n}`, 'Bottom');
+      q.lib.unshift(...keep); q.lib.push(...away);
+      q.scryTurn = (q.scryTurn || 0) + 1;
+      E.log(`${q.name} scries ${n}${away.length ? ` (${away.length} to the bottom)` : ''}`, q.i);
+      E.event('scry', { player: q });
+    },
+    async Surveil(p, ctx){
+      const q = ctx.p, n = Math.min(amount(p.Amount ?? 1, ctx), q.lib.length); if (!n) return;
+      const top = q.lib.splice(0, n);
+      const { keep, away } = await E.sortTop(q, top, `Surveil ${n}`, 'Graveyard');
+      q.lib.unshift(...keep); q.gy.push(...away);
+      E.log(`${q.name} surveils ${n}${away.length ? ` (${away.length} to the graveyard)` : ''}`, q.i);
+      E.event('surveil', { player: q });
+      if (away.length) E.event('mill', { player: q, cards: away });
+    },
     async Dig(p, ctx){
       const owner = defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p;
       const n = amount(p.DigNum ?? 1, ctx), take = p.ChangeNum === 'All' ? 99 : amount(p.ChangeNum ?? 1, ctx);
@@ -906,7 +947,7 @@ function runtime(E){
     async Regenerate(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) o.regen = (o.regen || 0) + 1; },
     async Effect(p, ctx){
       // a temporary effect: statics and/or triggers that last until end of turn (or forever)
-      const eff = { uid: 'eff' + Math.random().toString(36).slice(2), srcName: ctx.src?.name, C: ctx.C, ctrl: ctx.p.i, statics: [], triggers: [], until: p.Duration === 'Permanent' ? null : (p.Duration || 'EOT'), remembered: [...(ctx.remembered || []), ...defined(p.RememberObjects || '', ctx)], src: ctx.src, chosen: ctx.chosen };
+      const eff = { uid: 'eff' + RNG.id(), srcName: ctx.src?.name, C: ctx.C, ctrl: ctx.p.i, statics: [], triggers: [], until: p.Duration === 'Permanent' ? null : (p.Duration || 'EOT'), remembered: [...(ctx.remembered || []), ...defined(p.RememberObjects || '', ctx)], src: ctx.src, chosen: ctx.chosen };
       for (const s of (p.StaticAbilities || '').split(',').map(x => x.trim()).filter(Boolean)) if (ctx.C.svars[s]) eff.statics.push(parseParams(ctx.C.svars[s]).p);
       for (const t of (p.Triggers || '').split(',').map(x => x.trim()).filter(Boolean)) if (ctx.C.svars[t]) eff.triggers.push(parseParams(ctx.C.svars[t]).p);
       eff.repls = [];
@@ -955,10 +996,31 @@ function runtime(E){
       if (p.RememberChosen === 'True') ctx.remembered.push(...cards);
     },
     async ChoosePlayer(p, ctx){ const pool = defined(p.Choices || 'Player', ctx).filter(isPlayer); const pl = E.ai(ctx.p) ? (pool.find(q => q === E.archenemy(ctx.p)) || pool[0]) : (await E.askTarget(ctx.p, [], pool, `${E.def(ctx.src.name).name}: choose a player`))?.player || pool[0]; ctx.chosen = Object.assign({}, ctx.chosen, { player: pl }); if (p.RememberChosen === 'True' && pl) ctx.remembered.push(pl); },
-    async ChooseColor(p, ctx){ const cols = ctx.p.cmdNames.flatMap(n => E.def(n).ci); const c = cols[0] || 'G'; ctx.chosen = Object.assign({}, ctx.chosen, { color: c }); },
+    async ChooseColor(p, ctx){
+      const all = ['W','U','B','R','G'], words = { W:'White', U:'Blue', B:'Black', R:'Red', G:'Green' };
+      const opts = p.Choices ? String(p.Choices).split(',').map(x => ({ white:'W', blue:'U', black:'B', red:'R', green:'G' })[x.trim().toLowerCase()]).filter(Boolean) : all;
+      const chooser = defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p;
+      let c;
+      if (E.ai(chooser)){ const cnt = {}; for (const o of [...chooser.bf, ...chooser.hand]) for (const x of E.def(o.name).colors || []) cnt[x] = (cnt[x] || 0) + 1; c = opts.slice().sort((a, b) => (cnt[b] || 0) - (cnt[a] || 0))[0] || 'G'; }
+      else c = opts[await E.askOption(chooser, `${E.def(ctx.src.name).name}: choose a color`, opts.map(x => words[x]))] || opts[0];
+      ctx.chosen = Object.assign({}, ctx.chosen, { color: c });
+      const s = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s) s.chosenColor = c;
+      E.log(`${E.def(ctx.src.name).name}: chose ${words[c]}`, ctx.p.i);
+    },
     async ChooseType(p, ctx){
-      const counts = {}; for (const c of [...ctx.p.bf, ...ctx.p.hand, ...ctx.p.lib]) for (const s of E.def(c.name).sub || []) if (E.def(c.name).creature) counts[s] = (counts[s] || 0) + 1;
-      const t = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Human';
+      const kind = String(p.Type || 'Creature');
+      const BASIC = ['Plains','Island','Swamp','Mountain','Forest'], CARD = ['Artifact','Creature','Enchantment','Instant','Land','Planeswalker','Sorcery','Battle'];
+      const counts = {};
+      if (/Basic Land/.test(kind)) BASIC.forEach(b => counts[b] = 0);
+      else if (/^Card/.test(kind)) CARD.forEach(b => counts[b] = 0);
+      for (const q of E.G().players) for (const c of [...q.bf, ...q.hand, ...q.lib, ...q.gy]){
+        const d = E.def(c.name);
+        if (/Basic Land/.test(kind)) { for (const b of BASIC) if ((d.sub || []).includes(b)) counts[b] += q === ctx.p ? 2 : 1; }
+        else if (/^Card/.test(kind)) { for (const t of d.types || []) if (t in counts) counts[t] += q === ctx.p ? 2 : 1; }
+        else if (d.creature || (d.sub || []).length) for (const s of d.sub || []) if (d.creature || /Land|Artifact|Enchantment/.test(kind)) counts[s] = (counts[s] || 0) + (q === ctx.p ? 2 : 1);
+      }
+      const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(e => e[0]);
+      const t = E.ai(ctx.p) ? (ranked[0] || 'Human') : (await E.askText(ctx.p, `${E.def(ctx.src.name).name}: choose a ${kind.replace(/^Card$/, 'card type').toLowerCase()} type`, ranked.slice(0, 30)) || ranked[0] || 'Human');
       ctx.chosen = Object.assign({}, ctx.chosen, { type: t });
       const s = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s) s.chosenType = t;
       E.log(`${E.def(ctx.src.name).name}: chose ${t}`, ctx.p.i);
@@ -977,8 +1039,22 @@ function runtime(E){
     async Goad(p, ctx){ for (const o of targetsOr(p, ctx, 'Targeted').filter(isPerm)){ o.goadedBy = ctx.p.i; o.goadTurn = E.G().turn; } },
     async Investigate(p, ctx){ await makeTokens('c_a_clue_draw', amount(p.Num ?? 1, ctx), ctx.p, ctx); },
     async Incubate(p, ctx){ await makeTokens('c_a_incubator', 1, ctx.p, ctx); },
-    async Explore(p, ctx){ const s = (ctx.tgts?.length ? ctx.tgts : defined(p.Defined || 'Self', ctx)).find(isPerm); const top = ctx.p.lib[0]; if (top && E.def(top.name).land){ ctx.p.hand.push(ctx.p.lib.shift()); } else if (s) E.addCounter(s, 'P1P1', 1); },
-    async Connive(p, ctx){ E.draw(ctx.p, 1); const c = ctx.p.hand.slice().sort((a, b) => E.discardValue(ctx.p, a) - E.discardValue(ctx.p, b))[0]; if (c){ ctx.p.hand.splice(ctx.p.hand.indexOf(c), 1); ctx.p.gy.push(c); if (!E.def(c.name).land && ctx.srcPerm) E.addCounter(ctx.srcPerm, 'P1P1', 1); } },
+    async Explore(p, ctx){
+      const times = amount(p.Num ?? 1, ctx);
+      for (let i = 0; i < times; i++) await API.ExploreOnce(p, ctx);
+    },
+    async ExploreOnce(p, ctx){
+      const s = (ctx.tgts?.length ? ctx.tgts : defined(p.Defined || 'Self', ctx)).find(isPerm); const q = ctx.p, top = q.lib[0]; if (!top) return;
+      E.log(`${q.name} explores and reveals ${E.def(top.name).name}`, q.i);
+      if (E.def(top.name).land){ q.hand.push(q.lib.shift()); }
+      else {
+        if (s) E.addCounter(s, 'P1P1', 1);
+        const toGy = E.ai(q) ? (E.def(top.name).mv > q.bf.filter(o => E.def(o.name).land).length + 2) : (await E.askOption(q, `Explore: ${E.def(top.name).name} — keep it on top or put it in your graveyard?`, ['Keep on top', 'Graveyard'], [top])) === 1;
+        if (toGy) q.gy.push(q.lib.shift());
+      }
+      E.event('explore', { card: s, player: q });
+    },
+    async Connive(p, ctx){ E.draw(ctx.p, 1); const c = E.ai(ctx.p) ? ctx.p.hand.slice().sort((a, b) => E.discardValue(ctx.p, a) - E.discardValue(ctx.p, b))[0] : await E.askCard(ctx.p, ctx.p.hand, 'Connive: discard a card', false); if (c){ ctx.p.hand.splice(ctx.p.hand.indexOf(c), 1); ctx.p.gy.push(c); if (!E.def(c.name).land && ctx.srcPerm) E.addCounter(ctx.srcPerm, 'P1P1', 1); } },
     async Amass(p, ctx){ let army = ctx.p.bf.find(o => (E.def(o.name).sub || []).includes('Army')); if (!army) [army] = await makeTokens('b_0_0_army', 1, ctx.p, ctx); if (army) E.addCounter(army, 'P1P1', amount(p.Num ?? 1, ctx)); },
     async BecomeMonarch(p, ctx){ const q = defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p; E.G().monarch = q.i; E.log(`👑 ${q.name} becomes the monarch`, q.i); },
     async Charm(p, ctx){
@@ -986,7 +1062,7 @@ function runtime(E){
       const n = amount(p.CharmNum ?? 1, ctx), modes = names.map(nm => ({ nm, sa: sv(ctx.C, nm) })).filter(m => m.sa);
       let pick;
       if (E.ai(ctx.p)){
-        const score = sa => { let s = 0, x = sa; for (let i = 0; x && i < 6; i++){ s += ({ Destroy:6, ChangeZone:4, DealDamage:4, Draw:4, Token:4, PutCounter:3, Counter:5, Pump:2, GainLife:1 }[x.api] || 1); x = sv(ctx.C, x.p.SubAbility); } return s + Math.random(); };
+        const score = sa => { let s = 0, x = sa; for (let i = 0; x && i < 6; i++){ s += ({ Destroy:6, ChangeZone:4, DealDamage:4, Draw:4, Token:4, PutCounter:3, Counter:5, Pump:2, GainLife:1 }[x.api] || 1); x = sv(ctx.C, x.p.SubAbility); } return s + RNG.float(); };
         pick = modes.slice().sort((a, b) => score(b.sa) - score(a.sa)).slice(0, n);
       } else pick = await E.chooseModes(ctx.p, E.def(ctx.src.name).name, modes.map(m => clean(m.sa.p.SpellDescription || m.sa.api)), n).then(ix => ix.map(i => modes[i]));
       for (const m of pick) await run(m.sa, Object.assign({}, ctx, { tgts: [] }));
@@ -1020,7 +1096,7 @@ function runtime(E){
       const n = amount(p.Num ?? 1, ctx), want = p.Type || 'Card';
       for (let i = 0; i < n; i++){
         const pool = ctx.p.lib.filter(c => valid(want, c, ctx)); if (!pool.length) break;
-        const c = pool[Math.floor(Math.random() * pool.length)];
+        const c = RNG.pick(pool);
         ctx.p.lib.splice(ctx.p.lib.indexOf(c), 1);
         const dest = p.DestinationZone || 'Hand';
         if (dest === 'Battlefield'){ const m = E.enterBattlefield(ctx.p, c, {}); await E.afterEnter(m); } else ctx.p.hand.push(c);
@@ -1053,14 +1129,14 @@ function runtime(E){
       if (p.Name && p.Name !== 'ChosenName') names = [p.Name];
       else if (p.Name === 'ChosenName' && ctx.chosen?.name) names = [ctx.chosen.name];
       else if (p.DefinedName) names = (ctx.tgts?.length ? ctx.tgts : defined(p.DefinedName, ctx)).map(o => E.def(o.name).name);
-      else if (p.Names) names = [String(p.Names).split(',')[Math.floor(Math.random() * String(p.Names).split(',').length)].trim()];
+      else if (p.Names) names = [RNG.pick(String(p.Names).split(',')).trim()];
       const n = amount(p.Amount ?? 1, ctx);
       for (const name of names) for (let i = 0; i < n; i++){
         await E.ensureCard?.(name);
-        const c = { uid: 'mk' + Math.random().toString(36).slice(2), name };
+        const c = { uid: 'mk' + RNG.id(), name };
         const z = p.Zone || 'Hand';
         if (z === 'Battlefield'){ const m = E.enterBattlefield(ctx.p, c, {}); await E.afterEnter(m); if (p.RememberMade === 'True') ctx.remembered.push(m); continue; }
-        if (z === 'Library') ctx.p.lib.splice(Math.floor(Math.random() * (ctx.p.lib.length + 1)), 0, c);
+        if (z === 'Library') ctx.p.lib.splice(RNG.int(ctx.p.lib.length + 1), 0, c);
         else if (z === 'Graveyard') ctx.p.gy.push(c);
         else if (z === 'Exile') ctx.p.ex.push(c);
         else if (z !== 'None') ctx.p.hand.push(c);
@@ -1080,7 +1156,7 @@ function runtime(E){
       const n = amount(p.Amount ?? 1, ctx), picks = await pickCards(ctx, pool.filter(c => !isPerm(c)), Math.min(n, pool.length), `${E.def(ctx.src.name).name}: cast which?`, 'high');
       for (const c of picks){ if (p.Optional === 'True' && !E.ai(ctx.p) && !await E.askYes(ctx.p, `Cast ${E.def(c.name).name} for free?`)) continue; removeFromZones(c); await E.castFree(ctx.p, c); }
     },
-    async FlipCoin(p, ctx){ const win = Math.random() < .5; E.log(`${ctx.p.name} flips a coin: ${win ? 'win' : 'lose'}`, ctx.p.i); const sub = sv(ctx.C, win ? p.WinSubAbility : p.LoseSubAbility); if (sub) await run(sub, Object.assign({}, ctx, { tgts: [] })); },
+    async FlipCoin(p, ctx){ const win = await E.flipCoin(ctx.p, `${E.def(ctx.src.name).name}: flip a coin`, clean(sv(ctx.C, p.WinSubAbility)?.p?.SpellDescription || ''), clean(sv(ctx.C, p.LoseSubAbility)?.p?.SpellDescription || '')); E.log(`${ctx.p.name} flips a coin: ${win ? 'win' : 'lose'}`, ctx.p.i); E.event('flipcoin', { player: ctx.p, won: win }); const sub = sv(ctx.C, win ? p.WinSubAbility : p.LoseSubAbility); if (sub) await run(sub, Object.assign({}, ctx, { tgts: [] })); },
     async WinsGame(p, ctx){ for (const q of E.opps(ctx.p)) E.lose(q, `${ctx.p.name} wins with ${E.def(ctx.src.name).name}`); },
     async LosesGame(p, ctx){ for (const q of defined(p.Defined || 'You', ctx).filter(isPlayer)) E.lose(q, E.def(ctx.src.name).name); },
     async AnimateAll(p, ctx){ for (const o of E.allPerms().filter(o => valid(p.ValidCards, o, ctx))) (o.eot ||= []).push({ p:0, tg:0, kw:(p.Keywords || '').split(' & ').map(k => k.trim().toLowerCase()).filter(Boolean), setP: p.Power != null ? amount(p.Power, ctx) : null, setT: p.Toughness != null ? amount(p.Toughness, ctx) : null, creature: /Creature/.test(p.Types || '') }); },
@@ -1106,6 +1182,36 @@ function runtime(E){
       if (p.BranchConditionSVar){ const n = amount(p.BranchConditionSVar, ctx); const m = String(p.BranchConditionSVarCompare || 'GE1').match(/^(GE|LE|EQ|GT|LT|NE)(\w+)$/); ok = m ? cmp(n, m[1], amount(m[2], ctx)) : n > 0; }
       const sub = sv(ctx.C, ok ? p.TrueSubAbility : p.FalseSubAbility); if (sub) await run(sub, Object.assign({}, ctx, { tgts: [] }));
     },
+    async TwoPiles(p, ctx){
+      const G = E.G();
+      const owner = (ctx.tgts?.filter(isPlayer)[0]) || defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p;
+      const zone = p.Zone || 'Battlefield';
+      let cards = zone === 'Battlefield' ? owner.bf.filter(o => valid(p.ValidCards || 'Card', o, ctx)) : zone === 'Hand' ? owner.hand.slice() : zone === 'Graveyard' ? owner.gy.slice() : owner.lib.slice(0, amount(p.DigNum ?? 5, ctx));
+      if (p.DefinedCards) cards = defined(p.DefinedCards, ctx);
+      if (!cards.length) return;
+      const sep = defined(p.Separator || 'You', ctx).filter(isPlayer)[0] || ctx.p;
+      const chooser = p.Chooser ? (defined(p.Chooser, ctx).filter(isPlayer)[0] || E.opps(sep)[0]) : (sep === ctx.p ? (E.archenemy(ctx.p) || E.opps(ctx.p)[0]) : ctx.p);
+      const val = c => (E.def(c.name).mv || 0) + (E.def(c.name).creature ? 2 : 0);
+      let pile1;
+      if (E.ai(sep)){ const sorted = cards.slice().sort((a, b) => val(b) - val(a)); pile1 = []; let a = 0, b = 0; for (const c of sorted){ if (a <= b){ pile1.push(c); a += val(c); } else b += val(c); } }
+      else pile1 = await E.askPile(sep, cards, `${E.def(ctx.src.name).name}: tap cards for pile 1 (the rest is pile 2)`);
+      const pile2 = cards.filter(c => !pile1.includes(c));
+      const sum = a => a.reduce((x, c) => x + val(c), 0);
+      const chosenIdx = E.ai(chooser) ? (sum(pile1) >= sum(pile2) ? 0 : 1) : await E.askOption(chooser, `${E.def(ctx.src.name).name}: choose a pile`, [`Pile 1 (${pile1.length})`, `Pile 2 (${pile2.length})`], null, [pile1, pile2]);
+      const chosen = chosenIdx === 0 ? pile1 : pile2, other = chosenIdx === 0 ? pile2 : pile1;
+      E.log(`${chooser.name} chooses a pile of ${chosen.length}`, chooser.i);
+      const runPile = async (name, list) => { const sa = name && sv(ctx.C, name); if (sa){ const r0 = ctx.remembered.slice(); ctx.remembered.length = 0; ctx.remembered.push(...list); await run(sa, Object.assign({}, ctx, { tgts: [] })); ctx.remembered.length = 0; ctx.remembered.push(...r0); } };
+      await runPile(p.ChosenPile, chosen); await runPile(p.UnchosenPile, other);
+    },
+    async MultiplePiles(p, ctx){ return API.TwoPiles(p, ctx); },
+    async RearrangeTopOfLibrary(p, ctx){
+      const q = (ctx.tgts?.filter(isPlayer)[0]) || defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p;
+      const n = Math.min(amount(p.NumCards ?? 3, ctx), q.lib.length); if (!n) return;
+      const top = q.lib.splice(0, n);
+      const ordered = E.ai(ctx.p) ? top : await E.askOrder(ctx.p, top, `Put these back in any order (first tapped = top)`);
+      q.lib.unshift(...ordered);
+      if (p.MayShuffle === 'True' && !E.ai(ctx.p) && await E.askYes(ctx.p, 'Shuffle the library instead?')) E.shuffle(q.lib);
+    },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
       for (const q of who){ q.rad = (q.rad || 0) + amount(p.Num ?? 1, ctx); E.log(`☢️ ${q.name} gets ${amount(p.Num ?? 1, ctx)} rad counters`, q.i); }
@@ -1124,7 +1230,7 @@ function runtime(E){
       }
       E.log('⚖️ Balance', ctx.p.i);
     },
-    async Nothing(){}, async BlankLine(){}, async RearrangeTopOfLibrary(){}, async SkipPhase(){}, async ChooseDirection(){}, async DayTime(){}, async TimeTravel(){},
+    async Nothing(){}, async BlankLine(){}, async SkipPhase(){}, async ChooseDirection(){}, async DayTime(){}, async TimeTravel(){},
     async Assimilate(){}, async Empower(){}, async PermanentCreature(){}, async PermanentNoncreature(){}, async ControlSpell(){}, async ExchangeZone(){}, async ChooseEvenOdd(){},
     async DamageResolve(){}, async ManaReflected(p, ctx){ ctx.p.floating = (ctx.p.floating || 0) + 1; },
     async ReplaceEffect(){}, async ReplaceCounter(){}, async ReplaceToken(){}, async ReplaceDamage(){}, async ReplaceMana(){},
@@ -1170,7 +1276,8 @@ function runtime(E){
     async NameCard(p, ctx){
       const pool = {}; const ae = E.archenemy(ctx.p) || ctx.p;
       for (const c of [...ae.lib, ...ae.hand]) if (!E.def(c.name).land) pool[E.def(c.name).name] = (pool[E.def(c.name).name] || 0) + 1;
-      const name = Object.entries(pool).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+      const seen = [...new Set(E.G().players.filter(q => q !== ctx.p).flatMap(q => [...q.bf, ...q.gy, ...q.ex]).map(o => E.def(o.name).name))];
+      const name = E.ai(ctx.p) ? (Object.entries(pool).sort((a, b) => b[1] - a[1])[0]?.[0] || '') : (await E.askText(ctx.p, `${E.def(ctx.src.name).name}: name a card`, seen.slice(0, 30), true) || '');
       ctx.chosen = Object.assign({}, ctx.chosen, { name });
       if (name) E.log(`${ctx.p.name} names ${name}`, ctx.p.i);
     },
@@ -1208,7 +1315,7 @@ function runtime(E){
     async ChaosEnsues(){}, async UnlockDoor(){}, async BidLife(){}, async DrainMana(){}, async ExchangeLifeVariant(){}, async Blight(){},
     async Perpetual(){}, async Spellbook(){}, async Draft(){}, async Intensify(){}, async Heist(){}, async RunChaos(){}, async SetInMotion(){}, async Abandon(){},
     async Subgame(){}, async Planeswalk(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
-    async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + Math.random().toString(36).slice(2), name: n }); },
+    async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + RNG.id(), name: n }); },
     async Camouflage(){}, async Collect(){}, async Forage(p, ctx){ const q = ctx.p; if (q.gy.length >= 3) q.ex.push(...q.gy.splice(0, 3)); },
     async Harness(){}, async Offspring(){}, async PlayLandVariant(){}, async ClassLevelUp(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2) s2.classLevel = (s2.classLevel || 1) + 1; },
     async Suspect(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ o.suspected = true; (o.perm ||= []).push({ p:0, tg:0, kw:['menace', 'cantblock'] }); } },
@@ -1229,7 +1336,11 @@ function runtime(E){
     async SwitchPT(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ const st = E.stats(o); (o.eot ||= []).push({ p: st.t - st.p, tg: st.p - st.t, kw: [] }); } },
     async RollDice(p, ctx){
       const sides = amount(p.Sides ?? 6, ctx), n = amount(p.Amount ?? 1, ctx);
-      let rolls = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * sides));
+      const outcomes = String(p.ResultSubAbilities || '').split(',').filter(Boolean).map(part => {
+        const [range, name] = part.split(':').map(x => x.trim()); const [lo, hi] = range.includes('-') ? range.split('-').map(Number) : [Number(range), Number(range)];
+        return { lo, hi: isNaN(hi) ? lo : hi, text: clean(sv(ctx.C, name)?.p?.SpellDescription || name) };
+      });
+      let rolls = await E.rollDice(ctx.p, sides, n, `${E.def(ctx.src.name).name}: roll ${n > 1 ? n + ' ' : 'a '}d${sides}`, outcomes, p.IgnoreLower ? amount(p.IgnoreLower, ctx) : 0, p.UseDifferenceBetweenRolls === 'True');
       if (p.IgnoreLower) rolls = rolls.sort((a, b) => b - a).slice(0, n - amount(p.IgnoreLower, ctx));
       const result = p.UseDifferenceBetweenRolls === 'True' && rolls.length > 1 ? Math.abs(rolls[0] - rolls[1]) : rolls.reduce((a, b) => a + b, 0);
       ctx.result = result; ctx.resultName = p.ResultSVar || 'Result';
