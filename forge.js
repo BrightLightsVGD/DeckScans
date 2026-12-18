@@ -321,6 +321,8 @@ function runtime(E){
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
       case 'kicked': case 'Kicked': return (o.kicked || 0) > 0;
+      case 'renowned': return !!o.renowned;
+      case 'notrenowned': case 'notRenowned': return !o.renowned;
       case 'notkicked': case 'notKicked': case 'NotKicked': return !(o.kicked > 0);
       case 'kicked1': return (o.kicked || 0) >= 1;
       case 'kicked2': return (o.kicked || 0) >= 2;
@@ -505,6 +507,8 @@ function runtime(E){
       case 'DungeonsCompleted': case 'YouCompletedDungeons': return me.dungeonsDone || 0;
       case 'Initiative': return E.G().initiative === me.i ? 1 : 0;
       case 'TimesKicked': case 'Kicked': return ctx.src?.kicked || 0;
+      case 'YourSpeed': case 'Speed': return me.speed || 0;
+      case 'Devoured': return ctx.src?.devoured || 0;
       case 'CardIntensity': return (E.G().intensity || {})[ctx.src?.uid] || 0;
       case 'YourCountersExperience': return (me.pc || {}).EXPERIENCE || 0;
       case 'YourCountersRad': return me.rad || 0;
@@ -731,6 +735,8 @@ function runtime(E){
     if (p.ConditionPlayerTurn === 'True' && E.G().active !== ctx.p.i) return false;
     if (p.ConditionYourTurn === 'True' && E.G().active !== ctx.p.i) return false;
     if (p.Condition === 'Kicked') return (ctx.src?.kicked || 0) > 0;
+    if (p.Condition === 'Blessing' || p.ConditionBlessing === 'True'){ const me = ctx.p; if (!(me.blessing || me.bf.length >= 10)) return false; me.blessing = true; }
+    if (p.Condition === 'MaxSpeed' && (ctx.p.speed || 0) < 4) return false;
     if (/^Kicked (\d)$/.test(p.Condition || '')) return (ctx.src?.kicked || 0) >= +p.Condition.slice(-1);
     if (p.Condition === 'NotKicked') return !(ctx.src?.kicked);
     return true;

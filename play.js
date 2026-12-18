@@ -136,6 +136,28 @@ function forgeRules(C, name){
     if (low === 'shadow') r.shadow = true;
     if (low === 'horsemanship') r.horsemanship = true;
     if (low === 'skulk') r.skulk = true;
+    if (low === 'cumulative upkeep') r.cumUpkeep = k.slice(k.indexOf(':') + 1);
+    if (low === 'echo') r.echo = k.slice(k.indexOf(':') + 1);
+    if (low === 'vanishing') r.vanishing = +a1 || 0;
+    if (low === 'fading') r.fading = +a1 || 0;
+    if (low === 'suspend') r.suspend = { n: +a1 || 1, cost: a2 || '0' };
+    if (low === 'rebound') r.rebound = true;
+    if (low === 'riot') r.riot = true;
+    if (low === 'afterlife') r.afterlife = +a1 || 1;
+    if (low === 'evolve') r.evolve = true;
+    if (low === 'modular') r.modular = a1 === 'Sunburst' ? 'sunburst' : (+a1 || 1);
+    if (low === 'graft') r.graft = +a1 || 1;
+    if (low === 'renown') r.renown = +a1 || 1;
+    if (low === 'bloodthirst') r.bloodthirst = +a1 || 1;
+    if (low === 'devour') r.devour = +a1 || 1;
+    if (low === 'sunburst') r.sunburst = true;
+    if (low === 'amplify') r.amplify = +a1 || 1;
+    if (low === 'undaunted') r.undaunted = true;
+    if (low === 'extort') r.extort = (r.extort || 0) + 1;
+    if (low === 'partner with') r.partnerWith = a1;
+    if (low === 'station') r.station = true;
+    if (low === 'start your engines') r.engines = true;
+    if (low === 'ascend') r.ascend = true;
     if (low === 'etbreplacement') (r.etbRepl ||= []).push({ kind: a1, svar: a2, optional: /:Optional/.test(k) });
     if (low === 'cycling') r.cycling = { cost: a1 || '2' };
     if (low === 'typecycling') r.cycling = { cost: a2 || '2', type: a1 };
@@ -384,6 +406,7 @@ function planPayment(p, cost, extra = 0){
   return plan;
 }
 function pay(p, plan){
+  p.lastPayColors = new Set(plan.flatMap(s => s.fixed ? [s.fixed[0]] : s.opts.length === 1 ? s.opts : s.opts.length > 1 ? [s.opts[plan.indexOf(s) % s.opts.length]] : []).filter(c => c !== 'C')).size;
   const before = p.spentTurn || 0; p.spentTurn = before + plan.length;
   for (const k of [4, 8]) if (before < k && p.spentTurn >= k) event('expend', { player: p, amount: k });
   for (const s of plan){
@@ -397,6 +420,7 @@ function castCost(p, card, fromCz){
   const d = def(card.name), c = parseCost(d.cost);
   if (fromCz) c.g += cmdTax(p, card.name);
   if (FR){ const red = FR.costReduction(p, card); c.g = Math.max(0, c.g - red); }
+  if (d.rules.undaunted) c.g = Math.max(0, c.g - opps(p).length);
   if (d.rules.affinity && FR){ const n = p.bf.filter(o => FR.valid(d.rules.affinity, o, { p, remembered: [] })).length; c.g = Math.max(0, c.g - n); }
   return c;
 }
@@ -442,6 +466,20 @@ function enterBattlefield(p, card, opts = {}){
   }
   if (d.saga){ m.cn = { LORE: 0 }; forgeQueue.push({ saga: true, m, p }); }
   if (card.kicked) m.kicked = card.kicked;
+  if (card.hasteOnEnter){ delete card.hasteOnEnter; m.perm = [...(m.perm || []), { p: 0, tg: 0, kw: ['haste'] }]; }
+  { const r0 = d.rules;
+    if (r0.vanishing) addCounter(m, 'TIME', r0.vanishing);
+    if (r0.fading) addCounter(m, 'FADE', r0.fading);
+    if (r0.echo) m.echoDue = true;
+    if (r0.modular && r0.modular !== 'sunburst') addCounter(m, 'P1P1', r0.modular);
+    if (r0.graft) addCounter(m, 'P1P1', r0.graft);
+    if (r0.bloodthirst && opps(p).some(q => q.damagedTurn)) addCounter(m, 'P1P1', r0.bloodthirst);
+    if (r0.sunburst || r0.modular === 'sunburst'){ const n = Math.min(5, p.lastPayColors || 0); if (n) addCounter(m, d.creature ? 'P1P1' : 'CHARGE', n); }
+    if (r0.engines && !p.speed){ p.speed = 1; log(`🏁 ${p.name}'s speed is 1`, p.i); }
+    if (r0.riot || r0.devour || r0.amplify || r0.partnerWith) forgeQueue.unshift({ kwEtb: 'enterChoice', m, p });
+    if (G.turn) for (const o of p.bf) if (o !== m && def(o.name).rules.evolve && isCreature(m) && isCreature(o)){ const a = stats(o), b2 = { p: d.p ?? 0, t: d.t ?? 0 }; if (b2.p > a.p || b2.t > a.t){ addCounter(o, 'P1P1', 1); log(`${nm(o.name)} evolves`, p.i); event('evolve', { card: o }); } }
+    if (G.turn && isCreature(m)) for (const o of p.bf) if (o !== m && def(o.name).rules.graft && (o.ctr || 0) > 0) forgeQueue.push({ kwEtb: 'graft', m: o, p, target: m });
+  }
   for (const e of [...(d.rules.etbRepl || [])].reverse()){ const sa = F.sv(d.forge, e.svar); if (sa) forgeQueue.unshift({ etb: sa, C: d.forge, m, p, optional: e.optional ? (e.kind === 'Copy' ? `Have ${d.name} enter as a copy of a creature?` : `${d.name}: use its "as this enters" option?`) : null }); }
   if (isRoom(m.name)){
     if (!m.name.includes('§d')) m.name = m.name.split('§')[0] + '§d0';
@@ -503,6 +541,8 @@ function toGrave(m, why, forced){
   if (isCreature(lki) || d.creature){ queueTriggers(ctrl, m, 'dies'); for (const o of ctrl.bf) if (o !== m) queueTriggers(ctrl, o, 'allyDies'); for (const q of G.players) for (const o of q.bf) queueTriggers(q, o, 'anyDies'); }
   event('zone', { card: lki, from: 'Battlefield', to: 'Graveyard', ctrl, sacrificed: sac, destroyed: why === 'is destroyed' });
   if (d.rules.soulshift){ const own = G.players[lki.owner]; const sp = own.gy.filter(c => c.uid !== lki.uid && (def(c.name).sub || []).includes('Spirit') && def(c.name).mv <= d.rules.soulshift).sort((a, b) => def(b.name).mv - def(a.name).mv)[0]; if (sp){ own.gy.splice(own.gy.indexOf(sp), 1); own.hand.push(sp); log(`Soulshift: ${nm(sp.name)} returns to hand`, own.i); } }
+  if (d.rules.afterlife && (isCreature(lki) || d.creature)) forgeQueue.push({ kwEtb: 'afterlife', m: lki, p: ctrl, n: d.rules.afterlife });
+  if (d.rules.modular && (lki.ctr || 0) > 0) forgeQueue.push({ kwEtb: 'modular', m: lki, p: ctrl, n: lki.ctr });
   // undying / persist
   const kw = d.rules.kw;
   if (!lki.token && ((kw.includes('undying') && !lki.ctr) || (kw.includes('persist') && !lki.minus))){
@@ -543,13 +583,15 @@ function gainLife(p, n){
   if (n <= 0 || p.lost || lifeLocked(p)) return;
   if (FR){ if (FR.staticOn('CantGainLife', (S, ctx) => !S.ValidPlayer || FR.valid(S.ValidPlayer.replace(/^You$/, 'Player.You').replace(/^Opponent$/, 'Player.Opponent'), p, ctx))) return; const r = FR.replace('GainLife', { player: p, amount: n }); if (r.cancel) return; n = r.amount; }
   p.life += n; p.lifeGainedTurn = (p.lifeGainedTurn || 0) + n; for (const m of p.bf) queueTriggers(p, m, 'gainLife'); event('gain', { player: p, amount: n }); }
-function loseLife(p, n){ if (n <= 0 || p.lost || lifeLocked(p)) return; p.life -= n; p.lifeLostTurn = (p.lifeLostTurn || 0) + n; event('lose', { player: p, amount: n }); }
+function loseLife(p, n){ if (n <= 0 || p.lost || lifeLocked(p)) return; p.life -= n; p.lifeLostTurn = (p.lifeLostTurn || 0) + n; speedUp(p); event('lose', { player: p, amount: n }); }
+// speed: goes up once on each of your turns when an opponent loses life (max 4)
+function speedUp(victim){ const a = G && P(G.active); if (!a || a === victim || !a.speed || a.speed >= 4 || a.speedTurn === G.turn) return; a.speed++; a.speedTurn = G.turn; log(`🏁 ${a.name}'s speed is ${a.speed}${a.speed === 4 ? ' (max)' : ''}`, a.i); event('speed', { player: a }); }
 function damagePlayer(p, n, src){
   if (n <= 0 || p.lost) return 0;
   if (FR){ const r = FR.replace('DamageDone', { source: src && (findPerm(src.uid) || src), target: p, amount: n, combat: !!src?.combat }); if (r.cancel || r.amount <= 0) return 0; n = r.amount; }
   else if (G.fog === G.turn && src?.combat) return 0;
-  G.damageTurn = (G.damageTurn || 0) + n;
-  if (!lifeLocked(p)){ p.life -= n; p.lifeLostTurn = (p.lifeLostTurn || 0) + n; }
+  G.damageTurn = (G.damageTurn || 0) + n; p.damagedTurn = true;
+  if (!lifeLocked(p)){ p.life -= n; p.lifeLostTurn = (p.lifeLostTurn || 0) + n; speedUp(p); }
   if (src && src.isCmd && src.combat){ const k = src.owner + ':' + (src.cloneOf || src.name); p.cmdDmg[k] = (p.cmdDmg[k] || 0) + n; }
   if (src && (src.uid || src.name)){ const s = findPerm(src.uid) || src; if (def(s.name).rules.toxic) p.poison += def(s.name).rules.toxic; event('damage', { source: s, target: p, amount: n, combat: !!src.combat }); }
   event('lose', { player: p, amount: n });
@@ -644,7 +686,18 @@ async function runTriggers(){
 }
 // keywords that act as the card enters
 async function keywordEtb({ kwEtb, m, p, n }){
+  if (kwEtb === 'afterlife'){ await FR.makeTokens('wb_1_1_spirit_flying', n, p, { p, remembered: [] }); log(`👻 Afterlife ${n}`, p.i); return; }
+  if (kwEtb === 'modular'){ const pool = p.bf.filter(o => def(o.name).artifact && isCreature(o)); if (!pool.length) return; const t = ai(p) ? pool.sort((a, b) => threat(b) - threat(a))[0] : (await askTarget(p, pool, [], `Modular: move ${n} +1/+1 counters to an artifact creature`, true))?.perm; if (t){ addCounter(t, 'P1P1', n); log(`${nm(t.name)} gets ${n} counters (modular)`, p.i); } return; }
   if (!findPerm(m.uid)) return;
+  if (kwEtb === 'enterChoice'){
+    const r0 = def(m.name).rules;
+    if (r0.riot){ const counter = ai(p) ? !p.bf.some(o => o !== m && isCreature(o)) || G.phase !== 'main1' : (await askOption(p, `${nm(m.name)} — riot`, ['+1/+1 counter', 'Haste'])) === 0; if (counter) addCounter(m, 'P1P1', 1); else m.perm = [...(m.perm || []), { p: 0, tg: 0, kw: ['haste'] }]; }
+    if (r0.devour){ const pool = p.bf.filter(o => o !== m && isCreature(o)); const eat = []; if (ai(p)) eat.push(...pool.filter(o => def(o.name).token || stats(o).p <= 1)); else for (;;){ const r = await askTarget(p, pool.filter(o => !eat.includes(o)), [], `Devour ${r0.devour}: sacrifice creatures (tap Done when finished)`, true); if (!r?.perm) break; eat.push(r.perm); } for (const o of eat) toGrave(o, 'is devoured', true); if (eat.length) addCounter(m, 'P1P1', eat.length * r0.devour); m.devoured = eat.length; }
+    if (r0.amplify){ const types = def(m.name).sub || []; const pool = p.hand.filter(c => (def(c.name).sub || []).some(t => types.includes(t))); if (pool.length){ const show = ai(p) ? pool : (await askPile(p, pool, `Amplify ${r0.amplify}: reveal cards that share a creature type`)); if (show.length){ addCounter(m, 'P1P1', show.length * r0.amplify); log(`${p.name} reveals ${show.length} for amplify`, p.i); } } }
+    if (r0.partnerWith){ const want = r0.partnerWith; const i = p.lib.findIndex(c => def(c.name).name === want || c.name === want); if (i >= 0 && (ai(p) || await askYes(p, `Search your library for ${want}?`))){ p.hand.push(p.lib.splice(i, 1)[0]); shuffle(p.lib); log(`${p.name} finds ${want}`, p.i); } }
+    return;
+  }
+  if (kwEtb === 'graft'){ const t = arguments[0].target; if (!findPerm(t.uid) || !(m.ctr > 0)) return; if (ai(p) ? stats(t).p >= stats(m).p - 1 : await askYes(p, `Graft: move a +1/+1 counter from ${nm(m.name)} to ${nm(t.name)}?`)){ addCounter(m, 'P1P1', -1); addCounter(t, 'P1P1', 1); } return; }
   if (kwEtb === 'payOrTap'){
     const want = ai(p) ? p.life > 20 && p.hand.some(c => !def(c.name).land && canCast(p, c, false, -1) === false && canCast(p, c, false)) || p.life > 30 : await askYes(p, `${nm(m.name)}: pay ${n} life so it enters untapped?`);
     if (want && p.life > n){ loseLife(p, n); log(`${p.name} pays ${n} life`, p.i); } else m.tapped = true;
@@ -1008,7 +1061,8 @@ async function cast(p, card, fromCz, free = false){
   }
   } finally { CAST_FOR = null; }
   if (fromCz){ p.cz = p.cz.filter(c => c !== card); p.casts[card.name] = (p.casts[card.name] || 0) + 1; }
-  else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); else { const j = p.ex.indexOf(card); if (j >= 0){ p.ex.splice(j, 1); delete card.onAdventure; } else { const g = p.gy.indexOf(card); if (g >= 0) p.gy.splice(g, 1); } } }
+  card.fromHand = p.hand.includes(card) && !free;
+  if (fromCz){} else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); else { const j = p.ex.indexOf(card); if (j >= 0){ p.ex.splice(j, 1); delete card.onAdventure; } else { const g = p.gy.indexOf(card); if (g >= 0) p.gy.splice(g, 1); } } }
   log(`${p.name} casts ${d.name}${fromCz ? ' from the command zone' : typeof free === 'string' ? ` (${free})` : free ? ' for free' : ''}`, p.i);
   await uiTick();
   for (const m of p.bf) queueTriggers(p, m, 'castSpell', card);
@@ -1017,6 +1071,8 @@ async function cast(p, card, fromCz, free = false){
   card.x = x; card.caster = p.i;
   (G.stack ||= []).push(card);
   event('cast', { card, player: p });
+  // extort: each permanent with extort lets you pay {W/B}: drain 1
+  for (const o of p.bf.slice()){ const n = def(o.name).rules.extort || 0; for (let i = 0; i < n; i++){ const plan = planPayment(p, { g: 0, col: [], hy: [['W', 'B']], x: 0 }, 0); if (!plan) break; if (ai(p) ? poolSize(p) >= 3 : await askYes(p, `Extort (${nm(o.name)}): pay {W/B} to drain each opponent for 1?`)){ pay(p, plan); let t = 0; for (const q of opps(p)){ loseLife(q, 1); t++; } gainLife(p, t); log(`${p.name} extorts for ${t}`, p.i); } else break; } }
   // storm: a copy for each spell cast before it this turn
   if (d.rules.storm){ const n = Math.max(0, (G.castThisTurn || 1) - 1); if (n) log(`⛈️ Storm ×${n}`, p.i); for (let i = 0; i < n; i++) await E.copySpell(p, card); }
   // cascade: exile until a cheaper nonland card, cast it free
@@ -1057,7 +1113,8 @@ async function cast(p, card, fromCz, free = false){
     if (d.rules.spellSA) await FR.run(d.rules.spellSA, { C: d.forge, src: card, p, x, remembered: [], chosen: {} });
     if (!G.players.some(q => [q.hand, q.ex, q.lib, q.gy].some(z => z.includes(card)))){
       const kind = card.name.includes('§1') ? altKind(card.name) : null;
-      if (card.after === 'exile'){ delete card.after; card.name = card.name.split('§')[0]; p.ex.push(card); }
+      if (d.rules.rebound && card.fromHand && !card.after){ card.name = card.name.split('§')[0]; card.rebound = true; p.ex.push(card); log(`${nm(card.name)} is exiled (rebound)`, p.i); }
+      else if (card.after === 'exile'){ delete card.after; card.name = card.name.split('§')[0]; p.ex.push(card); }
       else if (card.after === 'hand'){ delete card.after; card.name = card.name.split('§')[0]; p.hand.push(card); log(`${nm(card.name)} returns to ${p.name}'s hand (buyback)`, p.i); }
       else if (kind === 'Adventure'){ card.name = card.name.split('§')[0]; card.onAdventure = true; p.ex.push(card); log(`${nm(card.name)} goes on an adventure`, p.i); }
       else if (kind === 'Omen'){ card.name = card.name.split('§')[0]; p.lib.push(card); shuffle(p.lib); log(`${nm(card.name)} is shuffled into ${p.name}'s library`, p.i); }
@@ -1226,6 +1283,7 @@ async function combat(p, attackers){
           hitPlayers.add(a.to); queueTriggers(p, m, 'hitPlayer');
           if (G.monarch === a.to && dealt > 0) { G.monarch = p.i; log(`👑 ${p.name} steals the monarchy`, p.i); event('monarch', { player: p }); }
           if (G.initiative === a.to && dealt > 0) await takeInitiative(p);
+          if (dealt > 0 && def(m.name).rules.renown && !m.renowned){ m.renowned = true; addCounter(m, 'P1P1', def(m.name).rules.renown); log(`${nm(m.name)} becomes renowned`, p.i); event('renown', { card: m }); }
           if (dealt > 0 && isBearer(m) && p.ring.level >= 4) for (const q of opps(p)) loseLife(q, 3);
         }
         if (s.kw.has('lifelink') && dealt > 0) gainLife(p, dealt);
@@ -1297,6 +1355,8 @@ async function botMain(p){
   if (G.phase === 'main2') for (const m of p.bf.slice()) if (def(m.name).rules.specialize && !m.name.includes('§')) await specialize(p, m);
   for (const m of p.bf.slice()) if (m.hidden && faceUpCost(m) != null){ const c = parseForgeCost(faceUpCost(m)); if (c && planPayment(p, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0)) await turnFaceUp(p, m); }
   for (const c of p.hand.slice()){ const d = def(c.name); if (d.rules.morph && !canCast(p, c, false) && poolSize(p) >= 3) castFaceDown(p, c); }
+  for (const c of p.hand.slice()){ const d = def(c.name); if (d.rules.suspend && !canCast(p, c, false)) suspendCard(p, c); }
+  if (G.phase === 'main2') for (const m of p.bf.slice()) if (def(m.name).rules.station) await stationUp(p, m);
   // cycle away cards it can't use well (extra lands late, or anything when mana is spare at end of turn)
   if (G.phase === 'main2') for (const c of p.hand.slice()){
     const d = def(c.name); if (!d.rules.cycling) continue;
@@ -1443,6 +1503,48 @@ async function payAbility(p, m, c, zone = 'Battlefield'){
 const costVal = o => (def(o.name).mv || 0) + (def(o.name).land ? -1 : 0) + (findPerm(o.uid) && isCreature(o) ? stats(o).p : 0);
 const counterTotal = (o, t) => !o ? 0 : t === 'Any' ? counterTypesOn(o).reduce((a, k) => a + counterTotal(o, k), 0) : t === 'P1P1' ? (o.ctr || 0) : t === 'M1M1' ? (o.minus || 0) : t === 'LOYALTY' ? (o.loyalty || 0) : ((o.cn || {})[t] || 0);
 const counterTypesOn = o => [...(o.ctr ? ['P1P1'] : []), ...(o.minus ? ['M1M1'] : []), ...Object.keys(o.cn || {}).filter(k => o.cn[k] > 0)];
+/* ---- upkeep keywords ---- */
+async function payOrSac(p, m, costStr, why){
+  const c = parseForgeCost(costStr); if (!c) { toGrave(m, `is sacrificed (${why})`, true); return; }
+  const affordable = planPayment(p, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0) && (!c.life || p.life > c.life);
+  const want = affordable && (ai(p) ? (threat(m) > 2 || poolSize(p) - (c.mana || 0) - (c.colors || []).length >= 2) : await askYes(p, `${nm(m.name)} — ${why}: pay ${costStr}? (otherwise sacrifice it)`));
+  if (want && await payAbility(p, m, c)) log(`${p.name} pays ${why} for ${nm(m.name)}`, p.i);
+  else toGrave(m, `is sacrificed (${why})`, true);
+}
+const scaleCost = (s, k) => String(s).split(/\s+/).flatMap(t => /^\d+$/.test(t) ? [String(+t * k)] : /^PayLife<(\d+)>$/.test(t) ? [`PayLife<${+t.match(/\d+/)[0] * k}>`] : Array(k).fill(t)).join(' ');
+async function upkeepKeywords(p){
+  for (const m of p.bf.slice()){
+    if (!findPerm(m.uid)) continue;
+    const r = def(m.name).rules;
+    if (r.cumUpkeep){ addCounter(m, 'AGE', 1); await payOrSac(p, m, scaleCost(r.cumUpkeep, counterTotal(m, 'AGE')), 'cumulative upkeep'); }
+    if (m.echoDue && findPerm(m.uid)){ m.echoDue = false; await payOrSac(p, m, r.echo, 'echo'); }
+    if (r.vanishing && findPerm(m.uid)){ addCounter(m, 'TIME', -1); if (counterTotal(m, 'TIME') <= 0) toGrave(m, 'is sacrificed (vanishing)', true); }
+    if (r.fading && findPerm(m.uid)){ if (counterTotal(m, 'FADE') > 0) addCounter(m, 'FADE', -1); else toGrave(m, 'is sacrificed (fading)', true); }
+  }
+  for (const c of p.ex.slice()){
+    if (c.suspend > 0){ c.suspend--; log(`⏳ ${nm(c.name)}: ${c.suspend} time counter${c.suspend === 1 ? '' : 's'} left`, p.i);
+      if (c.suspend === 0){ delete c.suspend; if (def(c.name).creature) c.hasteOnEnter = true; await cast(p, c, false, 'suspend'); } }
+    else if (c.rebound){ delete c.rebound; if (ai(p) || await askYes(p, `Rebound: cast ${nm(c.name)} for free?`)) await cast(p, c, false, 'rebound'); else { p.ex.splice(p.ex.indexOf(c), 1); toGy(p, c); } }
+  }
+  await runTriggers();
+}
+function suspendCard(p, c){
+  const s0 = def(c.name).rules.suspend; if (!s0) return false;
+  const k = parseForgeCost(s0.cost); if (!k) return false;
+  const plan = planPayment(p, { g: k.mana || 0, col: k.colors || [], hy: k.hy || [], x: 0 }, 0); if (!plan) return false;
+  pay(p, plan); p.hand.splice(p.hand.indexOf(c), 1); c.suspend = s0.n; p.ex.push(c);
+  log(`${p.name} suspends ${nm(c.name)} (${s0.n} time counters)`, p.i);
+  return true;
+}
+/* ---- station: tap another creature, add charge counters equal to its power ---- */
+async function stationUp(p, m){
+  const pool = p.bf.filter(o => o !== m && isCreature(o) && !o.tapped && stats(o).p > 0); if (!pool.length) return false;
+  const o = ai(p) ? pool.sort((a, b) => stats(b).p - stats(a).p)[0] : (await askTarget(p, pool, [], `Station ${nm(m.name)}: tap a creature`, true))?.perm;
+  if (!o) return false;
+  o.tapped = true; addCounter(m, 'CHARGE', stats(o).p);
+  log(`${p.name} stations ${nm(m.name)} with ${nm(o.name)} (${counterTotal(m, 'CHARGE')} charge)`, p.i);
+  await runTriggers(); return true;
+}
 /* ---- Rooms ---- */
 function queueDoorTriggers(m, p, idx){
   const base = m.name.split('§')[0], C0 = def(base).forge, face = C0?.faces?.[idx]; if (!face) return;
@@ -1843,6 +1945,7 @@ async function takeTurn(p){
   // day / night: check what the previous turn's active player cast
   if (G.daynight && G.turn > 1){ if (G.daynight === 'day' && (G.lastActiveCasts || 0) === 0) setDayNight('night'); else if (G.daynight === 'night' && (G.lastActiveCasts || 0) >= 2) setDayNight('day'); }
   G.activeCasts = 0;
+  for (const q of G.players) if (!q.blessing && q.bf.length >= 10 && q.bf.some(o => def(o.name).rules.ascend)){ q.blessing = true; log(`🏙️ ${q.name} gets the city's blessing`, q.i); }
   // phasing: phased-out permanents return, permanents with phasing leave
   phaseIn(p);
   for (const m of p.bf.slice()) if (def(m.name).rules.phasing) phaseOut(m);
@@ -1854,7 +1957,7 @@ async function takeTurn(p){
     m.sick = false; m.usedLoyalty = false; m.wasBlocked = false; m.removedFromCombat = false;
     if (m.tapped){ if (FR && FR.replace('Untap', { card: m }).cancel) continue; m.tapped = false; event('untap', { card: m }); }
   }
-  for (const q of G.players){ q.spentTurn = 0; q.lifeGainedTurn = 0; q.drawnTurn = 0; q.lifeLostTurn = 0; q.attackedTurn = false; q.leftBfTurn = false; q.landTurn = false; for (const m of q.bf) m.enteredThisTurn = false; }
+  for (const q of G.players){ q.spentTurn = 0; q.damagedTurn = false; q.lifeGainedTurn = 0; q.drawnTurn = 0; q.lifeLostTurn = 0; q.attackedTurn = false; q.leftBfTurn = false; q.landTurn = false; for (const m of q.bf) m.enteredThisTurn = false; }
   G.attackersTurn = 0; G.diedThisTurn = 0; G.castThisTurn = 0; G.countersTurn = 0; G.leftGyTurn = 0; G.damageTurn = 0; G.stack = [];
   G.effects = (G.effects || []).filter(e => e.until !== 'NextTurn:' + p.i);
   if (p.protTurn != null && p.protTurn < G.turn) { p.prot = []; }
@@ -1866,6 +1969,7 @@ async function takeTurn(p){
   event('phase', { phase: 'upkeep', player: p });
   if (G.initiative === p.i){ log(`🗝️ ${p.name} ventures into the Undercity (initiative)`, p.i); await venture(p, true); }
   G.skipDraw = skipped('draw'); G.skipCombat = skipped('combat');
+  await upkeepKeywords(p);
   for (const m of p.bf) queueTriggers(p, m, 'upkeep');
   for (const q of alive()) for (const m of q.bf) queueTriggers(q, m, 'eachUpkeep');
   await runTriggers();
@@ -2565,12 +2669,14 @@ async function onHand(c){
     <button class="ghost" id="hDisc">Discard</button></div>
     ${(h => h ? `<button id="hHalf" style="width:100%;margin-top:8px" ${(h.face.types.includes('Land') ? myMain() && me.landsPlayed < landsAllowed(me) : (myMain() || (UI.wait?.type === 'instant' && h.face.types.includes('Instant')))) ? '' : 'disabled'}>${h.face.types.includes('Land') ? 'Play' : 'Cast'} ${esc(h.face.name)}${h.face.cost && h.face.cost !== 'no cost' ? ` (${esc(h.face.cost)})` : ''}${h.kind === 'Adventure' ? ' — adventure' : h.kind === 'Omen' ? ' — omen' : ''}</button>` : '')(otherHalf(c))}
     ${isRoom(c.name) ? `<div class="row" style="margin-top:8px">${def(c.name).forge.faces.slice(0, 2).map((f, i) => `<button class="grow" data-door="${i}" ${myMain() ? '' : 'disabled'}>Cast ${esc(f.name)} (${esc(f.cost)})</button>`).join('')}</div>` : ''}
+ ${d.rules.suspend ? `<button id="hSusp" style="width:100%;margin-top:8px" ${myMain() ? '' : 'disabled'}>Suspend ${d.rules.suspend.n} — ${esc(d.rules.suspend.cost)}</button>` : ''}
  ${d.rules.morph ? `<button id="hFace" style="width:100%;margin-top:8px" ${myMain() && poolSize(me) >= 3 ? '' : 'disabled'}>Cast face down (3) — ${d.rules.morph.ward ? 'disguise' : 'morph'} ${esc(d.rules.morph.cost)}</button>` : ''}
     ${d.rules.mutate ? `<button id="hMut" style="width:100%;margin-top:8px" ${myMain() && me.bf.some(m => isCreature(m) && !(def(m.name).sub || []).includes('Human')) ? '' : 'disabled'}>Mutate (${esc(d.rules.mutate)})</button>` : ''}
  ${zoneActs(c, 'Hand').map((a, i) => `<button data-za="${i}" style="width:100%;margin-top:8px;text-align:left">Use from hand: ${esc(a.text.slice(0, 90))}</button>`).join('')}
     ${d.rules.cycling ? `<button id="hCycle" style="width:100%;margin-top:8px" ${(myMain() || UI.wait?.type === 'instant') ? '' : 'disabled'}>Cycle (${esc(d.rules.cycling.cost)})</button>` : ''}`);
   if ($('hHalf')) $('hHalf').onclick = async () => { DS.closeSheet(); const h = otherHalf(c), base = c.name; c.name = h.key; if (def(c.name).land){ await playLand(me, c); } else if (!canCast(me, c, false)){ c.name = base; DS.toast('Not enough mana'); } else { await cast(me, c, false); if (me.hand.includes(c)) c.name = base; } draw_(); };
   $('sheetBody').querySelectorAll('[data-door]').forEach(b => b.onclick = async () => { DS.closeSheet(); const base = c.name.split('§')[0]; c.name = base + '§d' + b.dataset.door; if (!canCast(me, c, false)){ c.name = base; DS.toast('Not enough mana'); return draw_(); } await cast(me, c, false); if (me.hand.includes(c)) c.name = base; draw_(); });
+  if ($('hSusp')) $('hSusp').onclick = () => { DS.closeSheet(); if (!suspendCard(me, c)) DS.toast('Not enough mana'); draw_(); };
   if ($('hFace')) $('hFace').onclick = () => { DS.closeSheet(); if (!castFaceDown(me, c)) DS.toast('Not enough mana'); draw_(); };
   if ($('hMut')) $('hMut').onclick = async () => {
     DS.closeSheet();
@@ -2610,6 +2716,7 @@ function permSheet(m){
       <button data-f="ctr-">Remove counter</button><button data-f="dmg">Deal 1 damage</button>
       <button data-f="gy">To graveyard</button><button data-f="ex">Exile</button>
       ${m.ctrl === 0 ? lockedDoors(m).map(i => { const f = def(m.name.split('§')[0]).forge.faces[i]; return `<button data-f="door${i}" class="pri" ${myMain() ? '' : 'disabled'}>Unlock ${esc(f.name)} (${esc(f.cost)})</button>`; }).join('') : ''}
+      ${m.ctrl === 0 && d.rules.station ? `<button data-f="station" ${myMain() ? '' : 'disabled'}>Station (tap a creature) — ${counterTotal(m, 'CHARGE')} charge</button>` : ''}
       ${m.ctrl === 0 && d.rules.specialize && !m.name.includes('§') ? `<button data-f="spec" class="pri" ${myMain() ? '' : 'disabled'}>Specialize (${esc(d.rules.specialize)})</button>` : ''}
       ${m.hidden && m.ctrl === 0 && faceUpCost(m) != null ? `<button data-f="faceup" class="pri">Turn face up (${esc(faceUpCost(m))}) — ${esc(nm(m.hidden.name))}</button>` : ''}
       <button data-f="hand">To owner's hand</button><button data-f="ctrs">Counters…</button>${d.pw ? `<button data-f="loy+">Loyalty +1</button><button data-f="loy-">Loyalty −1</button>` : ''}
@@ -2629,6 +2736,7 @@ function permSheet(m){
     const f = b.dataset.f; if (!f) return;
     if (f === 'ctrs') return counterSheet(m);
     if (f.startsWith('door')){ DS.closeSheet(); if (!(await unlockDoor(you(), m, +f.slice(4)))) DS.toast("Can't pay that cost right now"); draw_(); return; }
+    if (f === 'station'){ DS.closeSheet(); if (!(await stationUp(you(), m))) DS.toast('No creature to tap'); draw_(); return; }
     if (f === 'spec'){ DS.closeSheet(); if (!(await specialize(you(), m))) DS.toast("Can't specialize right now"); draw_(); return; }
     if (f === 'faceup'){ DS.closeSheet(); if (!(await turnFaceUp(you(), m))) DS.toast("Can't pay that cost right now"); draw_(); return; }
     if (f === 'tap') m.tapped = !m.tapped;
@@ -2774,5 +2882,5 @@ function diceTool(back, embed){
 }
 
 // public for testing
-window.Play = { get G(){ return G; }, _: { unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, gyCasts, castFromGy, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
+window.Play = { get G(){ return G; }, _: { unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, gyCasts, castFromGy, upkeepKeywords, suspendCard, stationUp, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
 })();
