@@ -799,10 +799,17 @@ function queueTriggers(p, m, ev, info){
     pendingTriggers.push({ p, m, tr, ev });
   }
 }
+let TRIG_DEPTH = 0;
 async function runTriggers(){
+  if (TRIG_DEPTH > 12) return;             // nested trigger chains: the outer call finishes the queue
+  TRIG_DEPTH++;
+  try {
   let guard = 0;
   if (FR) forgeQueue.push(...FR.alwaysTriggers());
   while ((pendingTriggers.length || forgeQueue.length) && guard++ < 100 && !G.over){
+    // a mandatory loop that never ends counts as a draw in real Magic; here it's stopped
+    G.trigCount = (G.trigCount || 0) + 1;
+    if (G.trigCount > 2500){ forgeQueue.length = 0; pendingTriggers.length = 0; if (!G.loopWarned){ G.loopWarned = true; log('⚠️ An endless loop of triggers was stopped for this turn', G.active); } break; }
     if (forgeQueue.length){
       const it = forgeQueue.shift();
       try {
@@ -825,6 +832,7 @@ async function runTriggers(){
     checkState();
   }
   pendingTriggers.length = 0; forgeQueue.length = 0;
+  } finally { TRIG_DEPTH--; }
 }
 // keywords that act as the card enters
 async function keywordEtb({ kwEtb, m, p, n, h }){
@@ -2414,7 +2422,7 @@ async function runGame(){
     // extra turns first, then the next living player
     const extra = (G.extraTurns || []).filter(i => !P(i).lost);
     if (extra.length && (G.extraRun || 0) < 5){ G.extraRun = (G.extraRun || 0) + 1; G.extraTurns = extra.slice(1); G.active = extra[0]; log(`⏩ ${P(G.active).name} takes an extra turn`, G.active); }
-    else { G.extraRun = 0; G.extraTurns = []; do { G.active = (G.active + 1) % G.players.length; } while (P(G.active).lost); }
+    else { G.extraRun = 0; G.extraTurns = []; { let n0 = 0; do { G.active = (G.active + 1) % G.players.length; } while (P(G.active).lost && ++n0 <= G.players.length); if (n0 > G.players.length){ G.over = true; log('🤝 Everyone has lost — the game is a draw', 0); } } }
     if (G.active === 0) G.round++;
     G.turn++;
     save();
@@ -2441,7 +2449,7 @@ async function takeTurn(p){
     if (m.tapped){ if (FR && FR.replace('Untap', { card: m }).cancel) continue; m.tapped = false; event('untap', { card: m }); }
   }
   for (const q of G.players){ q.spentTurn = 0; q.damagedTurn = false; q.castTurn = 0; q.combatHitTurn = false; q.lifeGainedTurn = 0; q.drawnTurn = 0; q.lifeLostTurn = 0; q.attackedTurn = false; q.leftBfTurn = false; q.landTurn = false; for (const m of q.bf) m.enteredThisTurn = false; }
-  G.attackersTurn = 0; G.diedThisTurn = 0; G.castThisTurn = 0; G.countersTurn = 0; G.leftGyTurn = 0; G.damageTurn = 0; G.stack = [];
+  G.trigCount = 0; G.loopWarned = false; G.attackersTurn = 0; G.diedThisTurn = 0; G.castThisTurn = 0; G.countersTurn = 0; G.leftGyTurn = 0; G.damageTurn = 0; G.stack = [];
   G.effects = (G.effects || []).filter(e => e.until !== 'NextTurn:' + p.i);
   if (p.protTurn != null && p.protTurn < G.turn) { p.prot = []; }
   event('phase', { phase: 'untap', player: p });
@@ -2843,7 +2851,7 @@ async function runFromSave(){
     while (!G.over){
       await takeTurn(P(G.active));
       if (G.over) break;
-      do { G.active = (G.active + 1) % G.players.length; } while (P(G.active).lost);
+      { let n0 = 0; do { G.active = (G.active + 1) % G.players.length; } while (P(G.active).lost && ++n0 <= G.players.length); if (n0 > G.players.length){ G.over = true; log('🤝 Everyone has lost — the game is a draw', 0); } }
       G.turn++; save();
     }
     save(); draw_(); onGameOver();
