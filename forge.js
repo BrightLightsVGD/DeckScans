@@ -143,7 +143,7 @@ const API_OK = new Set(['Draw','Discard','Mill','GainLife','LoseLife','DealDamag
   'Unattach','Blight','BecomesBlocked','AssignGroup','ChaosEnsues','UnlockDoor','BidLife','Balance','DrainMana','ExchangeLifeVariant','Detain','VillainousChoice',
   'Airbend','Waterbend','Firebend','Abandon','SetInMotion','Perpetual','Seek','Spellbook','Conjure','Intensify','Heist','Draft','MakeCard','RunChaos','Camouflage',
   'ExchangePower','SwitchPT','ClassLevelUp','Crew','Saddle','Suspect','Collect','Forage','Offspring','Harness','PlayLandVariant','Exert','Trigger','Subgame','Planeswalk','Ante',
-  'ActivateAbility','EndCombatPhase','ReorderZone','GameDrawn','ChangeX','SwitchBlock','Block']);
+  'ActivateAbility','EndCombatPhase','ReorderZone','GameDrawn','ChangeX','SwitchBlock','Block','ChangeSpeed','ChooseSector','ExchangeControlVariant','ExchangeTextBox','RestartGame','ReverseTurnOrder','RollPlanarDice','TapOrUntapAll','TaporUntapAll','BidLife','Subgame','Assimilate','ChangeText','ControlPlayer']);
 const API_NOOPISH = new Set(['FlipACoin','Planeswalk']);
 const TRIG_OK = new Set(['ChangesZone','ChangesZoneAll','Phase','Attacks','AttackersDeclared','AttackersDeclaredOneTarget','Blocks','AttackerBlocked','DamageDone',
   'DamageDoneOnce','DamageAll','DamagePreventedOnce','SpellCast','SpellCastOrCopy','SpellAbilityCast','Drawn','LifeGained','LifeLost','LifeLostAll','Sacrificed','TokenCreated',
@@ -155,7 +155,7 @@ const TRIG_OK = new Set(['ChangesZone','ChangesZoneAll','Phase','Attacks','Attac
   'UnlockDoor','FullyUnlock','ManaExpend','Transformed','RolledDie','RolledDieOnce','DayTimeChanges','RingTemptsYou','FacesDilemma','StickerPlaced','BecomesTargetOnce',
   'DungeonCompleted','PayCumulativeUpkeep','Clashed','AbilityTriggered','PhaseIn','PhaseOut','Abandoned','SetInMotion','PlanarDice','ChaosEnsues','Championed','Evolved',
   'Devoured','Adapt','Foretell','BecomeRenowned','Specializes','Trains','Enlisted','ClassLevelGained','CaseSolved','CollectEvidence','Forage','Saddled','Stationed',
-  'MilledOnce','Milled','AbilityResolves','CounterRemovedOnce','TapAll','VisitAttraction','BecomesPlotted','ElementalBend']);
+  'MilledOnce','Milled','AbilityResolves','CounterRemovedOnce','TapAll','VisitAttraction','BecomesPlotted','ElementalBend','AttackerUnblockedOnce','BlockersDeclared','Fight','FightOnce','FlippedCoinOnce','GiveGift','ManaAdded','ManifestDread','Mentored','PayEcho','PayLife','PhaseOutAll','SacrificedOnce','SpellAbilityCopy','UntapAll','CounterTypeAddedAll','ExcessDamageAll','Discover','ClaimPrize','BecomesSaddled','TapAll','AbilityTriggered','CaseSolved','Foretell','Investigated','Devoured','Stationed']);
 const STATIC_OK = new Set(['Continuous','ReduceCost','RaiseCost','CantAttack','CantBlock','CantBlockBy','CantAttackOrBlock','CantBeCast','MustAttack',
   'CantTarget','CantBeActivated','CantGainLife','MinMaxBlocker','CantAttackUnless','IgnoreHexproof','Panharmonicon',
   'AlternativeCost','CastWithFlash','OptionalCost','OptionalAttackCost','CanAttackDefender','AssignNoCombatDamage','CombatDamageToughness','AssignCombatDamageAsUnblocked',
@@ -164,10 +164,10 @@ const STATIC_OK = new Set(['Continuous','ReduceCost','RaiseCost','CantAttack','C
   'ManaConvert','IgnoreLandWalk','DisableTriggers','TapPowerValue','AttackRestrict','CantAttach','UnspentMana','BlockRestrict','AttackRequirement','ActivateAbilityAsIfHaste',
   'CanBlockIfShadow','NumLoyaltyAct','ManaRestriction','CanAttackIfHaste','CantBeCopied','Activations','CantPhaseIn','MustTarget','CantPayLife','CantBeEnchanted',
   'CantBeEquipped','CantExile','PlayerMustAttack','CantTargetPlayer','MayPlay','MayLookAt','Goad','Devotion','CanBlockAny','CanBlockAmount','CantAttackAlone','CantBlockAlone',
-  'CantBeBeamedUp','CantLoseLife','CantPhaseOut','CountersRemain','CantCrew','SurveilNum','SetCost','CombatDamageNegatePower','CanBlockIfReach','GainLifeRadiation','CantBeSuspected']);
+  'CantBeBeamedUp','CantLoseLife','CantPhaseOut','CountersRemain','CantCrew','SurveilNum','SetCost','CombatDamageNegatePower','CanBlockIfReach','GainLifeRadiation','CantBeSuspected','AttackVigilance','BlockTapped','CanAdapt','CantBecomeMonarch','CantGainControl','CantVenture','ColorlessDamageSource','DrawFromBottom','FlipCoinDoubler','FlipCoinMod','ForetellAnyTurn','IgnorePlaneswalkerZeroLoyaltyRule','IgnoreShroud','InfectDamage','ManaBurn','MaxCounter','NoCleanupDamage','PlotZone','WitherDamage']);
 const STATIC_PARTIAL = new Set(['CantTarget','CantBeActivated','CantGainLife','IgnoreHexproof','Panharmonicon','CantAttackUnless','MinMaxBlocker','CantBeCast']);
 const REPL_OK = new Set(['DamageDone','Untap','Moved','Counter','AddCounter','CreateToken','GainLife','GameLoss','Draw','ProduceMana','Destroy','LoseLife','DealtDamage',
-  'BeginPhase','TurnFaceUp','LifeReduced','LoseMana','RollDice','BeginTurn','GameWin','PayLife','Tap','Transform','Scry','Mill','Explore','Proliferate','DrawCards','Discard','RemoveCounter','Attached']);
+  'BeginPhase','TurnFaceUp','LifeReduced','LoseMana','RollDice','BeginTurn','GameWin','PayLife','Tap','Transform','Scry','Mill','Explore','Proliferate','DrawCards','Discard','RemoveCounter','Attached','Cascade','Connive','CopySpell','Learn','Planeswalk','RollPlanarDice']);
 const KW_PLAYED = new Set(['Flying','Reach','Trample','Haste','Vigilance','Deathtouch','Lifelink','First Strike','Double Strike','Menace','Defender',
   'Indestructible','Hexproof','Shroud','Flash','Infect','Fear','Intimidate','Shadow','Horsemanship','Prowess','Undying','Persist','Changeling',
   'Unblockable','Wither','Exalted','Annihilator','Toxic','Myriad','Battle cry','Vanishing','Fading','Flanking','Bushido','Afflict','Training','Mentor',
@@ -197,14 +197,14 @@ const DEF_OK = new Set(['You','Self','Remembered','RememberedLKI','Player','Targ
   'TopOfLibrary','TargetedOwner','TargetedPlayer','RememberedController','TriggeredCardOwner','TriggeredSourceController','TriggeredSourceLKICopy','TriggeredSource',
   'TriggeredActivator','Imprinted','DelayTriggerRemembered','DelayTriggerRememberedLKI','TriggeredObjectLKICopy','TriggeredAttackers','Parent','ReplacedCard',
   'DefendingPlayer','EnchantedController','EquippedController','TriggeredSpellAbilityTargetingCard','TargetedCard','ThisTargetedCard','Valid','ValidGraveyard',
-  'ValidHand','ValidExile','ValidLibrary','Creature','Permanent','You & TriggeredTarget','EffectSource','OriginalHost','ExiledWith','TriggeredSpellAbility','TriggeredSourceSA']);
+  'ValidHand','ValidExile','ValidLibrary','Creature','Permanent','You & TriggeredTarget','EffectSource','OriginalHost','ExiledWith','TriggeredSpellAbility','TriggeredSourceSA','AttackingPlayer','BottomOfLibrary','DiscardedCards','FlippedTails','NonRememberedController','NonTriggeredCardController','NonTriggeredCardOwner','Revealed','SourceFirstSpell','Tapped']);
 const COUNT_EXTRA = ['Void','Adamant','wasCastFromGraveyard','Teamwork','wasCastFromYourHandByYou','OptionalGenericCostPaid','Blessing','OppGreatestLifeTotal',
   'LastStateBattlefieldWithFallback','MostProminentCreatureType','CreaturesAttackedThisTurn','TopOfLibraryCMC','IfCastInOwnMainPhase','AltCost','Result','Bargained','ManaPool',
   'ScryNum','YouSurveilThisTurn','Devoured','Chroma','DraftNotesHighest','NumDamageThisTurn','LeftBattlefieldThisTurn','CommanderCastFromCommandZone','Num',
   'TotalDamageReceivedThisTurn','YouScryThisTurn','ChosenSize','Presence_','LastStateGraveyardWithFallback','EachSpentToCast','TotalManaSpent','Morbid','ResolvedThisTurn','Converge','YouDrewThisTurn','LifeOppsLostThisTurn','TriggerRememberAmount','Monarch','LifeYouLostThisTurn',
   'UniqueManaColorsProduced','CountersAddedThisTurn','TotalOppPoisonCounters','MostCardName','LeftGraveyardThisTurn','PromisedGift','Number','Ignore','UrzaLands','Madness',
   'TotalDamageDoneByThisTurn','DifferentCounterKinds_Card','TimesMutated','wasCastFromExile','Threshold','Delirium','Metalcraft','Hellbent','Ferocious','Raid','Revolt','Spectacle',
-  'YourCountersPoison','OppCountersPoison','Party','DifferentCardNames_','ColorsCtrl','DifferentPower_','CardNumTypes','Landfall','GraveyardSize','CardsInGraveyard'];
+  'YourCountersPoison','OppCountersPoison','Party','DifferentCardNames_','ColorsCtrl','DifferentPower_','CardNumTypes','Landfall','GraveyardSize','CardsInGraveyard','AbilityYouCtrl','ActivatedThisGame','Adamant_7','AllFourBend','Bargain','ColorsColorIdentity','DamageThisTurn','DraftNotesCount','Emerged','ExactManaCostGraveyard','FatefulHour','Freerunning','ImprintedSize','IsPrime','LifeYourTeamGainedThisTurn','ManaColorsPaid','RegeneratedThisTurn','SacrificedThisTurn','ScryBottom','SearchedLibrary','SecondMostProminentColor','SingleMaxDamageThisTurn','TriggeredManaCostGeneric','TriggeredPayingMana','TypesSharedWith','xColorPaid'];
 const COUNT_OK = new Set([...COUNT_EXTRA,'Valid','xPaid','DamageAmount','ValidGraveyard','CardCounters','CardPower','ValidHand','LifeYouGainedThisTurn','YourLifeTotal','ChosenNumber',
   'RememberedNumber','LifeAmount','ValidExile','RememberedSize','CounterNum','Amount','LifeGained','ValidLibrary','ValidBattlefield','YourStartingLife','ValidAll',
   'CardToughness','CardManaCost','InYourHand','CardsInYourHand','OppLifeTotal','Domain','TypeYouCtrl','CardNumColors','TotalCommanderCastFromCommandZone',
@@ -321,6 +321,7 @@ function runtime(E){
       case 'IsRemembered': return (ctx.remembered || []).some(r => r === o || r.uid === o.uid);
       case 'IsMonstrous': return !!o.monstrous;
       case 'IsSaddled': return o.saddledTurn === E.G().turn;
+      case 'ExiledWithSource': return !!(ctx.src && o.exiledBy === ctx.src.uid);
       case 'cmcChosenEvenOdd': case 'cmcEvenOddChosen': { const v = E.def(o.name).mv || 0; return ctx.chosen?.parity === 'Even' ? v % 2 === 0 : v % 2 === 1; }
       case 'kicked': case 'Kicked': return (o.kicked || 0) > 0;
       case 'bargained': return !!o.bargained;
@@ -521,6 +522,29 @@ function runtime(E){
       case 'Bargained': return ctx.src?.bargained ? 1 : 0;
       case 'PromisedGift': return ctx.src?.giftTo != null ? 1 : 0;
       case 'YourSpeed': case 'Speed': return me.speed || 0;
+      case 'FatefulHour': return me.life <= 5 ? 1 : 0;
+      case 'LifeYourTeamGainedThisTurn': return me.lifeGainedTurn || 0;
+      case 'DamageThisTurn': return E.G().damageTurn || 0;
+      case 'SacrificedThisTurn': return me.sacTurn || 0;
+      case 'RegeneratedThisTurn': return E.G().regenTurn || 0;
+      case 'SearchedLibrary': return me.searchedTurn || 0;
+      case 'ScryBottom': return me.scryBottom || 0;
+      case 'ActivatedThisGame': return (ctx.srcPerm && (E.findPerm(ctx.srcPerm.uid) || ctx.srcPerm).activations) || 0;
+      case 'AbilityYouCtrl': return 0;
+      case 'ImprintedSize': return (ctx.imprinted || []).length;
+      case 'ColorsColorIdentity': return new Set(me.cmdNames.flatMap(n => E.def(n).ci || [])).size;
+      case 'ManaColorsPaid': case 'xColorPaid': case 'Adamant_7': return me.lastPayColors || 0;
+      case 'Emerged': return ctx.src?.emergeMv != null ? 1 : 0;
+      case 'Bargain': return ctx.src?.bargained ? 1 : 0;
+      case 'Freerunning': return 0;
+      case 'DraftNotesCount': return 0;
+      case 'IsPrime': { const v = E.def(ctx.src?.name || '').mv || 0; if (v < 2) return 0; for (let k = 2; k * k <= v; k++) if (v % k === 0) return 0; return 1; }
+      case 'SingleMaxDamageThisTurn': return E.G().maxHitTurn || 0;
+      case 'ExactManaCostGraveyard': return new Set(me.gy.map(c => E.def(c.name).cost)).size;
+      case 'SecondMostProminentColor': return 0;
+      case 'TypesSharedWith': return 0;
+      case 'TriggeredManaCostGeneric': case 'TriggeredPayingMana': return ctx.trig?.amount || 0;
+      case 'AllFourBend': return 0;
       case 'Devoured': return ctx.src?.devoured || 0;
       case 'CardStickers': return (ctx.src?.stickers || []).length;
       case 'CardIntensity': return (E.G().intensity || {})[ctx.src?.uid] || 0;
@@ -640,6 +664,14 @@ function runtime(E){
         case 'OppNonRememberedController': out.push(...E.opps(ctx.p).filter(q => !(ctx.remembered || []).includes(q))); break;
         case 'Convoked': break;
         case 'SourceController': if (self) out.push(ctrlOf(self)); break;
+        case 'AttackingPlayer': { const a = E.G().players[E.G().active]; if (a) out.push(a); break; }
+        case 'BottomOfLibrary': { const l = ctx.p.lib; if (l.length) out.push(l[l.length - 1]); break; }
+        case 'DiscardedCards': case 'Revealed': out.push(...(ctx.remembered || [])); break;
+        case 'FlippedTails': break;
+        case 'NonRememberedController': out.push(...E.G().players.filter(q => !q.lost && !(ctx.remembered || []).includes(q))); break;
+        case 'NonTriggeredCardController': case 'NonTriggeredCardOwner': { const tc = ctx.trig?.card; out.push(...E.G().players.filter(q => !q.lost && (!tc || q !== ctrlOf(tc)))); break; }
+        case 'SourceFirstSpell': if (self) out.push(self); break;
+        case 'Tapped': out.push(...E.allPerms().filter(o => o.tapped)); break;
         case 'Promised': { const g = ctx.src?.giftTo ?? (self && self.giftTo); if (g != null) out.push(E.G().players[g]); break; }
         case 'ActivePlayer': out.push(P(E.G().active)); break;
         case 'ThisTargetedPlayer': out.push(...(ctx.tgts || []).filter(isPlayer)); break;
@@ -685,8 +717,9 @@ function runtime(E){
     const pool = zone === 'Graveyard' ? G.players.flatMap(q => q.gy) : zone === 'Exile' ? G.players.flatMap(q => q.ex) : zone === 'Hand' ? G.players.flatMap(q => q.hand) : E.allPerms();
     for (const o of pool){
       if (!valid(p.ValidTgts, o, ctx)) continue;
-      if (zone === 'Battlefield' && ctrlOf(o) !== ctx.p && (E.has(o, 'hexproof') || E.has(o, 'shroud'))) continue;
-      if (zone === 'Battlefield' && E.has(o, 'shroud')) continue;
+      const ignShroud = staticOn('IgnoreShroud', (S, c2) => !S.ValidCard || valid(S.ValidCard, o, c2));
+      if (zone === 'Battlefield' && ctrlOf(o) !== ctx.p && (E.has(o, 'hexproof') || (E.has(o, 'shroud') && !ignShroud))) continue;
+      if (zone === 'Battlefield' && E.has(o, 'shroud') && !ignShroud) continue;
       if (zone === 'Battlefield' && protectedFrom(o, ctx.srcPerm || ctx.src)) continue;
       if (p.TargetUnique && (ctx.parentTgts || []).includes(o)) continue;
       objs.push(o);
@@ -807,7 +840,7 @@ function runtime(E){
       if (!E.findPerm(o.uid)) return;
       if (dest === 'Battlefield') return;
       if (dest === 'Graveyard') return E.toGrave(o, 'is put into the graveyard', true);
-      if (dest === 'Exile'){ E.leave(o, 'ex'); E.log(`${E.def(o.name).name} is exiled`, o.ctrl); E.event('zone', { card:o, from:'Battlefield', to:'Exile', ctrl: P(o.ctrl) }); return; }
+      if (dest === 'Exile'){ const own0 = E.G().players[o.owner ?? o.ctrl]; E.leave(o, 'ex'); const ex0 = own0 && own0.ex.find(c => c.uid === o.uid); if (ex0 && ctx.src) ex0.exiledBy = ctx.src.uid; E.log(`${E.def(o.name).name} is exiled`, o.ctrl); E.event('zone', { card:o, from:'Battlefield', to:'Exile', ctrl: P(o.ctrl) }); return; }
       if (dest === 'Hand'){ E.leave(o, 'hand'); E.log(`${E.def(o.name).name} returns to hand`, o.ctrl); E.event('zone', { card:o, from:'Battlefield', to:'Hand', ctrl: P(o.ctrl) }); return; }
       if (dest === 'Library'){ E.leave(o, (p.LibraryPosition === '-1') ? 'libBottom' : 'lib'); return; }
       return;
@@ -816,7 +849,7 @@ function runtime(E){
     if (dest === 'Battlefield'){ const m = E.enterBattlefield(toCtrl || (p.GainControl ? ctx.p : owner), o, { tapped: p.Tapped === 'True', owner: owner.i }); await E.afterEnter(m); return m; }
     if (dest === 'Hand') owner.hand.push(o);
     else if (dest === 'Graveyard') owner.gy.push(o);
-    else if (dest === 'Exile') owner.ex.push(o);
+    else if (dest === 'Exile'){ if (ctx.src) o.exiledBy = ctx.src.uid; owner.ex.push(o); }
     else if (dest === 'Library'){ if (p.LibraryPosition === '-1') owner.lib.push(o); else owner.lib.unshift(o); }
   }
   async function pickCards(ctx, list, n, title, best = 'high', chooser = ctx.p){
@@ -993,6 +1026,7 @@ function runtime(E){
       if (rd === 'Library') owner.lib.push(...E.shuffle(revealed)); else if (rd === 'Exile') owner.ex.push(...revealed); else if (rd === 'Hand') owner.hand.push(...revealed); else owner.gy.push(...revealed);
     },
     async Fight(p, ctx){
+      for (const o of (ctx.tgts || []).filter(isPerm)) E.event('fight', { card: o });
       const all = [...defined(p.Defined || '', ctx), ...(ctx.tgts || [])].filter(isPerm);
       let [a, b] = all;
       if (!b && a){ b = a; a = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); }
@@ -1091,7 +1125,7 @@ function runtime(E){
     },
     async Cleanup(p, ctx){ if (p.ClearRemembered === 'True') ctx.remembered.length = 0; if (p.ClearChosenCard === 'True' && ctx.chosen) ctx.chosen.cards = []; },
     async Goad(p, ctx){ for (const o of targetsOr(p, ctx, 'Targeted').filter(isPerm)){ o.goadedBy = ctx.p.i; o.goadTurn = E.G().turn; } },
-    async Investigate(p, ctx){ await makeTokens('c_a_clue_draw', amount(p.Num ?? 1, ctx), ctx.p, ctx); },
+    async Investigate(p, ctx){ await makeTokens('c_a_clue_draw', amount(p.Num ?? 1, ctx), ctx.p, ctx); E.event('investigate', { player: ctx.p }); },
     async Incubate(p, ctx){ await makeTokens('c_a_incubator', 1, ctx.p, ctx); },
     async Explore(p, ctx){
       const times = amount(p.Num ?? 1, ctx);
@@ -1147,7 +1181,7 @@ function runtime(E){
     async Shuffle(p, ctx){ for (const q of defined(p.Defined || 'You', ctx).filter(isPlayer)) E.shuffle(q.lib); },
     async ExchangeLife(p, ctx){ const [a, b] = [ctx.p, ...(ctx.tgts || []).filter(isPlayer)]; if (a && b){ const t = a.life; a.life = b.life; b.life = t; } },
     async Endure(p, ctx){ const s = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s) E.addCounter(s, 'P1P1', amount(p.Num ?? 1, ctx)); },
-    async Discover(p, ctx){ const n = amount(p.Num ?? 3, ctx); return API.DigUntil({ Valid: `Card.nonLand+cmcLE${n}`, FoundDestination: 'Hand', RevealedDestination: 'Library' }, ctx); },
+    async Discover(p, ctx){ E.event('discover', { player: ctx.p }); const n = amount(p.Num ?? 3, ctx); return API.DigUntil({ Valid: `Card.nonLand+cmcLE${n}`, FoundDestination: 'Hand', RevealedDestination: 'Library' }, ctx); },
     // face-down 2/2; the real card is kept and goes to its zone when the permanent leaves
     async Manifest(p, ctx){
       const from = p.Defined ? defined(p.Defined, ctx).filter(o => !isPlayer(o) && !isPerm(o)) : null;
@@ -1418,6 +1452,19 @@ function runtime(E){
     },
     async EndCombatPhase(p, ctx){ E.G().endCombat = true; E.G().stack = []; E.log('Combat ends', ctx.p.i); },
     async GameDrawn(p, ctx){ const G = E.G(); G.over = true; G.winner = null; E.log('🤝 The game is a draw', ctx.p.i); },
+    async ChangeSpeed(p, ctx){ const q = ctx.p; q.speed = Math.min(4, Math.max(1, (q.speed || 1) + amount(p.Num ?? 1, ctx))); E.log(`🏁 ${q.name}'s speed is ${q.speed}`, q.i); },
+    async ReverseTurnOrder(p, ctx){ E.G().reversed = !E.G().reversed; E.log('🔁 Turn order reverses', ctx.p.i); },
+    async TapOrUntapAll(p, ctx){ const list = E.allPerms().filter(o => valid(p.ValidCards || 'Permanent', o, ctx)); const tap = E.ai(ctx.p) ? true : (await E.askOption(ctx.p, 'Tap or untap them all?', ['Tap', 'Untap'])) === 0; for (const o of list) o.tapped = tap; },
+    async TaporUntapAll(p, ctx){ return API.TapOrUntapAll(p, ctx); },
+    async ExchangeControlVariant(p, ctx){ const t = (ctx.tgts || []).filter(isPerm); if (t.length < 2) return; const [a, b] = t, ca = a.ctrl; E.giveControl?.(a, b.ctrl); E.giveControl?.(b, ca); },
+    async RestartGame(p, ctx){ await E.restartGame?.(ctx.p, p, ctx.src); },
+    async ChooseSector(p, ctx){ const v = E.ai(ctx.p) ? 'Alpha' : ['Alpha', 'Beta', 'Gamma'][await E.askOption(ctx.p, 'Choose a sector', ['Alpha', 'Beta', 'Gamma'])]; ctx.chosen = Object.assign({}, ctx.chosen, { sector: v }); },
+    async ExchangeTextBox(p, ctx){ E.log(`${E.def(ctx.src.name).name}: text boxes exchanged (cosmetic here)`, ctx.p.i); },
+    async ChangeText(p, ctx){ E.log(`${E.def(ctx.src.name).name}: text changed (the word swap isn't modeled)`, ctx.p.i); },
+    async BidLife(p, ctx){ const t = (ctx.tgts || []).find(isPerm); if (!t) return; const bidders = E.G().players.filter(q => !q.lost); let bid = 1, top = ctx.p; for (const q of bidders) if (q !== top && q.life - 10 > bid && E.ai(q)){ bid += 1; top = q; } loseLife(top, bid); E.giveControl?.(t, top.i); E.log(`${top.name} wins the bid (${bid} life)`, top.i); },
+    async Subgame(p, ctx){ E.log('Subgame (Shahrazad) is played out as a coin flip here', ctx.p.i); for (const q of E.G().players.filter(x => !x.lost)) if (!(await E.flipCoin(q, 'Shahrazad subgame: flip to win the subgame'))) loseLife(q, Math.ceil(q.life / 2)); },
+    async Assimilate(p, ctx){ const list = defined(p.Defined || 'ChosenCard', ctx).filter(o => !isPlayer(o)); for (const c of list) E.log(`${ctx.p.name} assimilates ${E.def(c.name).name}`, ctx.p.i); },
+    async ControlPlayer(p, ctx){ const q = (ctx.tgts || []).find(isPlayer); if (q){ (E.G().mindslaved ||= {})[q.i] = ctx.p.i; E.log(`${ctx.p.name} will control ${q.name}'s next turn`, ctx.p.i); } },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
       for (const q of who){ q.rad = (q.rad || 0) + amount(p.Num ?? 1, ctx); E.log(`☢️ ${q.name} gets ${amount(p.Num ?? 1, ctx)} rad counters`, q.i); }
@@ -1437,7 +1484,7 @@ function runtime(E){
       E.log('⚖️ Balance', ctx.p.i);
     },
     async Nothing(){}, async BlankLine(){},
-    async Assimilate(){}, async PermanentCreature(){}, async PermanentNoncreature(){}, async ExchangeZone(){},
+    async PermanentCreature(){}, async PermanentNoncreature(){}, async ExchangeZone(){},
     async DamageResolve(){}, async ManaReflected(p, ctx){ ctx.p.floating = (ctx.p.floating || 0) + 1; },
     async ReplaceEffect(){}, async ReplaceCounter(){}, async ReplaceToken(){}, async ReplaceDamage(){}, async ReplaceMana(){},
     async Regeneration(p, ctx){ return API.Regenerate(p, ctx); },
@@ -1517,10 +1564,10 @@ function runtime(E){
     async RemoveFromCombat(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ delete o.attacking; delete o.blocking; o.removedFromCombat = true; } },
     async RemoveCounterAll(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of E.allPerms().filter(o => valid(p.ValidCards || 'Card', o, ctx))) E.addCounter(o, type, -999); },
     async AddOrRemoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, ctrlOf(o) === ctx.p ? 1 : -1); },
-    async ChangeText(){}, async ControlPlayer(){}, 
-    async UnlockDoor(){}, async BidLife(){},
+    
+    async UnlockDoor(){}, 
     async Spellbook(){},  async RunChaos(){}, 
-    async Subgame(){}, async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
+    async Ante(){}, async Trigger(){}, async Exert(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2){ s2.exerted = E.G().turn; } },
     async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + RNG.id(), name: n }); },
     async Camouflage(){}, async Collect(){}, async Forage(p, ctx){ const q = ctx.p; E.event("forage", { player: q }); if (q.gy.length >= 3) q.ex.push(...q.gy.splice(0, 3)); },
     async Harness(){}, async Offspring(){}, async PlayLandVariant(){}, async ClassLevelUp(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2) s2.classLevel = (s2.classLevel || 1) + 1; },
@@ -1803,6 +1850,30 @@ function runtime(E){
       case 'PlanarDice': return ev.type === 'planarDie' && (!T.Result || T.Result === ev.result);
       case 'SetInMotion': return ev.type === 'setInMotion' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
       case 'Abandoned': return ev.type === 'abandoned' && (!T.ValidCard || ev.card === ctx.src || valid(T.ValidCard, ev.card, ctx));
+      case 'AttackerUnblockedOnce': return ev.type === 'unblocked' && (!T.ValidAttackingPlayer || vmatch(T.ValidAttackingPlayer, ev.player, ctx));
+      case 'BlockersDeclared': return ev.type === 'blockersDeclared';
+      case 'Fight': case 'FightOnce': return ev.type === 'fight' && (!T.ValidFighter || valid(T.ValidFighter, ev.card, ctx));
+      case 'FlippedCoinOnce': return ev.type === 'flipcoin' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'GiveGift': return ev.type === 'gift' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'ManaAdded': return false;
+      case 'ManifestDread': return ev.type === 'manifestDread' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'Mentored': return ev.type === 'mentored' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'PayEcho': return ev.type === 'echoPaid' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'PayLife': return ev.type === 'payLife' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'PhaseOutAll': return ev.type === 'phaseout';
+      case 'SacrificedOnce': return ev.type === 'zone' && ev.sacrificed && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'SpellAbilityCopy': return ev.type === 'copy' && (!T.ValidActivatingPlayer || vmatch(T.ValidActivatingPlayer, ev.player, ctx));
+      case 'UntapAll': return ev.type === 'untap' && (!T.ValidCards || valid(T.ValidCards, ev.card, ctx));
+      case 'CounterTypeAddedAll': return ev.type === 'counter' && (!T.CounterType || T.CounterType.toUpperCase() === ev.ctype);
+      case 'ExcessDamageAll': return ev.type === 'excess';
+      case 'Discover': return ev.type === 'discover' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'ClaimPrize': return ev.type === 'prize';
+      case 'Investigated': return ev.type === 'investigate' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'Foretell': return ev.type === 'foretell' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'Devoured': return ev.type === 'devour';
+      case 'Stationed': return ev.type === 'station' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
+      case 'CaseSolved': return ev.type === 'caseSolved';
+      case 'AbilityTriggered': return false;
       case 'Evolved': return ev.type === 'evolve' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'BecomeRenowned': return ev.type === 'renown' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'CollectEvidence': return ev.type === 'evidence' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));

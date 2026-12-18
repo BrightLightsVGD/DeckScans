@@ -654,6 +654,7 @@ function toGrave(m, why, forced){
   if (why === 'is destroyed' || why === 'toughness' || why === 'dies'){ const um = allPerms().find(a => a.attachedTo === m.uid && def(a.name).rules.umbra); if (um && isCreature(m)){ m.dmg = 0; m.deathtouched = false; log(`${nm(um.name)} protects ${nm(m.name)} (umbra armor)`, m.ctrl); toGrave(um, 'is destroyed'); return false; } }
   const d = def(m.name), ctrl = ctrlOf(m);
   const sac = /sacrific/.test(why || '');
+  if (sac){ const cq = ctrlOf(m); if (cq) cq.sacTurn = (cq.sacTurn || 0) + 1; }
   if (sac && has(m, 'cantsacrifice') && !forced) return false;
   if (!sac && !forced && why !== 'toughness' && why !== 'legend rule' && has(m, 'indestructible')) return false;
   if (!sac && !forced && m.regen > 0 && why !== 'legend rule' && !has(m, 'cantregenerate')){ m.regen--; m.tapped = true; m.dmg = 0; m.deathtouched = false; delete m.attacking; log(`${d.name} regenerates`, ctrl.i); return false; }
@@ -704,7 +705,8 @@ function draw(p, n = 1){
     if (!p.lib.length){ if (!p.lost){ log(`${p.name} can't draw — library is empty`, p.i); lose(p, 'drew from an empty library'); } return; }
     // dredge (bots): mill instead of drawing to get a dredge card back
     if (ai(p)){ const dr = p.gy.find(g => def(g.name).rules.dredge && p.lib.length > def(g.name).rules.dredge + 5 && cardScore(p, g) > 1); if (dr){ const n0 = def(dr.name).rules.dredge, milled = p.lib.splice(0, n0); p.gy.push(...milled); p.gy.splice(p.gy.indexOf(dr), 1); p.hand.push(dr); log(`${p.name} dredges ${nm(dr.name)}`, p.i); event('mill', { player: p, cards: milled }); continue; } }
-    const c = p.lib.shift(); p.hand.push(c);
+    const fromBottom = FR && FR.staticOn('DrawFromBottom', (S, c2) => !S.ValidPlayer || FR.valid(String(S.ValidPlayer).replace(/^You$/, 'Player.You').replace(/^Opponent$/, 'Player.Opponent'), p, c2));
+    const c = fromBottom ? p.lib.pop() : p.lib.shift(); p.hand.push(c);
     if (p.drawnTurn === 1 && def(c.name).rules.miracle) forgeQueue.push({ kwEtb: 'miracle', m: c, p });
     for (const m of p.bf) queueTriggers(p, m, 'drawCard');
     event('draw', { card: c, player: p });
@@ -732,7 +734,7 @@ function damagePlayer(p, n, src){
   if (n <= 0 || p.lost) return 0;
   if (FR){ const r = FR.replace('DamageDone', { source: src && (findPerm(src.uid) || src), target: p, amount: n, combat: !!src?.combat }); if (r.cancel || r.amount <= 0) return 0; n = r.amount; }
   else if (G.fog === G.turn && src?.combat) return 0;
-  G.damageTurn = (G.damageTurn || 0) + n; p.damagedTurn = true;
+  G.damageTurn = (G.damageTurn || 0) + n; p.damagedTurn = true; G.maxHitTurn = Math.max(G.maxHitTurn || 0, n);
   if (!lifeLocked(p)){ p.life -= n; p.lifeLostTurn = (p.lifeLostTurn || 0) + n; speedUp(p); }
   if (src && src.isCmd && src.combat){ const k = src.owner + ':' + (src.cloneOf || src.name); p.cmdDmg[k] = (p.cmdDmg[k] || 0) + n; }
   if (src && (src.uid || src.name)){ const s = findPerm(src.uid) || src; if (def(s.name).rules.toxic) p.poison += def(s.name).rules.toxic; event('damage', { source: s, target: p, amount: n, combat: !!src.combat }); }
@@ -741,6 +743,7 @@ function damagePlayer(p, n, src){
 }
 function addCounter(m, type, n){
   if (!n || !m) return;
+  if (n > 0 && FR && !Array.isArray(m.hand)){ let cap = null; FR.staticOn('MaxCounter', (S, c2) => { if ((!S.ValidCard || FR.valid(S.ValidCard, m, c2)) && (!S.CounterType || S.CounterType.toUpperCase() === type)){ cap = +S.MaxNum || 0; return true; } return false; }); if (cap != null){ const have = counterTotal(m, type); n = Math.max(0, Math.min(n, cap - have)); if (!n) return; } }
   if (Array.isArray(m.hand)){   // a player
     if (type === 'POISON'){ m.poison = Math.max(0, (m.poison || 0) + n); }
     else { m.pc ||= {}; m.pc[type] = Math.max(0, (m.pc[type] || 0) + n); }
@@ -768,7 +771,7 @@ function checkState(){
     if (!findPerm(m.uid)) continue;
     const d = def(m.name);
     if (isCreature(m)){ const s = stats(m); if (s.t <= 0 || (m.dmg >= s.t && s.t > 0) || m.deathtouched){ if (s.t <= 0) toGrave(m, 'toughness', true); else if (!s.kw.has('indestructible')) toGrave(m, 'toughness'); else { m.dmg = 0; m.deathtouched = false; } } }
-    if (d.pw && m.loyalty <= 0) toGrave(m, 'is out of loyalty', true);
+    if (d.pw && m.loyalty <= 0 && !(FR && FR.staticOn('IgnorePlaneswalkerZeroLoyaltyRule', (S, c2) => !S.ValidCard || FR.valid(S.ValidCard, m, c2)))) toGrave(m, 'is out of loyalty', true);
     if (d.aura && m.attachedTo && !findPerm(m.attachedTo)) toGrave(m, 'falls off', true);
     if (d.equipment && m.attachedTo && !findPerm(m.attachedTo)) delete m.attachedTo;
   }
@@ -856,7 +859,7 @@ async function keywordEtb({ kwEtb, m, p, n, h }){
     if (r0.tribute){ const opp = opps(p).sort((a, b) => b.life - a.life)[0]; const pays = opp ? (ai(opp) ? RNG.coin() : await askYes(opp, `Tribute: put ${r0.tribute} +1/+1 counters on ${nm(m.name)}? (If not, its other effect happens.)`)) : false; if (pays){ addCounter(m, 'P1P1', r0.tribute); log(`${opp.name} pays tribute`, opp.i); } else { m.notTributed = true; const sa = F.sv(def(m.name).forge, 'TrigNotTribute'); if (sa) await FR.run(sa, { C: def(m.name).forge, src: m, srcPerm: m, p, remembered: [], chosen: {} }); } }
     if (r0.readAhead && def(m.name).saga){ const n = def(m.name).saga.length; const k = ai(p) ? 1 : await askNumber(`Read ahead: start ${nm(m.name)} on chapter…`, 1, n, 1); if (k > 1){ m.cn.LORE = k - 1; } }
     if (r0.riot){ const counter = ai(p) ? !p.bf.some(o => o !== m && isCreature(o)) || G.phase !== 'main1' : (await askOption(p, `${nm(m.name)} — riot`, ['+1/+1 counter', 'Haste'])) === 0; if (counter) addCounter(m, 'P1P1', 1); else m.perm = [...(m.perm || []), { p: 0, tg: 0, kw: ['haste'] }]; }
-    if (r0.devour){ const pool = p.bf.filter(o => o !== m && isCreature(o)); const eat = []; if (ai(p)) eat.push(...pool.filter(o => def(o.name).token || stats(o).p <= 1)); else for (;;){ const r = await askTarget(p, pool.filter(o => !eat.includes(o)), [], `Devour ${r0.devour}: sacrifice creatures (tap Done when finished)`, true); if (!r?.perm) break; eat.push(r.perm); } for (const o of eat) toGrave(o, 'is devoured', true); if (eat.length) addCounter(m, 'P1P1', eat.length * r0.devour); m.devoured = eat.length; }
+    if (r0.devour){ const pool = p.bf.filter(o => o !== m && isCreature(o)); const eat = []; if (ai(p)) eat.push(...pool.filter(o => def(o.name).token || stats(o).p <= 1)); else for (;;){ const r = await askTarget(p, pool.filter(o => !eat.includes(o)), [], `Devour ${r0.devour}: sacrifice creatures (tap Done when finished)`, true); if (!r?.perm) break; eat.push(r.perm); } for (const o of eat) toGrave(o, 'is devoured', true); if (eat.length){ addCounter(m, 'P1P1', eat.length * r0.devour); event('devour', { card: m }); } m.devoured = eat.length; }
     if (r0.amplify){ const types = def(m.name).sub || []; const pool = p.hand.filter(c => (def(c.name).sub || []).some(t => types.includes(t))); if (pool.length){ const show = ai(p) ? pool : (await askPile(p, pool, `Amplify ${r0.amplify}: reveal cards that share a creature type`)); if (show.length){ addCounter(m, 'P1P1', show.length * r0.amplify); log(`${p.name} reveals ${show.length} for amplify`, p.i); } } }
     if (r0.partnerWith){ const want = r0.partnerWith; const i = p.lib.findIndex(c => def(c.name).name === want || c.name === want); if (i >= 0 && (ai(p) || await askYes(p, `Search your library for ${want}?`))){ p.hand.push(p.lib.splice(i, 1)[0]); shuffle(p.lib); log(`${p.name} finds ${want}`, p.i); } }
     return;
@@ -1125,6 +1128,7 @@ function hurt(m, n, src){
   if (FR){ const r = FR.replace('DamageDone', { source: live || src, target: m, amount: n, combat }); if (r.cancel || r.amount <= 0) return 0; n = r.amount; }
   else if (combat && G.fog === G.turn) return 0;
   { const left = stats(m).t - (m.dmg || 0); if (isCreature(m) && n > left && left >= 0) event('excess', { card: m, amount: n - left, source: live || src }); }
+  if (live && FR && (FR.staticOn('InfectDamage', (S, c2) => FR.valid(S.ValidSource || S.ValidCard || 'Card', live, c2)) || FR.staticOn('WitherDamage', (S, c2) => FR.valid(S.ValidSource || S.ValidCard || 'Card', live, c2)))){ addCounter(m, 'M1M1', n); return n; }
   G.damageTurn = (G.damageTurn || 0) + n;
   if (def(m.name).pw){ m.loyalty -= n; event('damage', { source: live || src, target: m, amount: n, combat }); return n; }
   if (live && (has(live, 'wither') || has(live, 'infect'))) m.minus = (m.minus || 0) + n; else m.dmg += n;
@@ -1247,7 +1251,7 @@ async function cast(p, card, fromCz, free = false){
   if (!free && d.rules.casualty){ const pool = p.bf.filter(o => isCreature(o) && stats(o).p >= d.rules.casualty); const t = pool.length ? (ai(p) ? pool.filter(o => def(o.name).token).sort((a, b) => threat(a) - threat(b))[0] : (await askTarget(p, pool, [], `Casualty ${d.rules.casualty}: sacrifice a creature to copy ${d.name}?`, true))?.perm) : null; if (t){ toGrave(t, 'is sacrificed (casualty)', true); card.casualty = true; } }
   if (!free && d.rules.bargain){ const pool = p.bf.filter(o => def(o.name).artifact || def(o.name).enchantment || def(o.name).token); const t = pool.length ? (ai(p) ? pool.filter(o => def(o.name).token).sort((a, b) => threat(a) - threat(b))[0] : (await askTarget(p, pool, [], `Bargain: sacrifice an artifact, enchantment or token?`, true))?.perm) : null; if (t){ toGrave(t, 'is sacrificed (bargain)', true); card.bargained = true; } }
   if (!free && d.rules.conspire){ const pool = p.bf.filter(o => isCreature(o) && !o.tapped && (def(o.name).colors || []).some(x => (d.colors || []).includes(x))); if (pool.length >= 2 && (ai(p) || await askYes(p, `Conspire: tap two creatures sharing a color to copy ${d.name}?`))){ pool.slice(0, 2).forEach(o => o.tapped = true); card.conspired = true; } }
-  if (d.rules.gift && !card.copy){ const foes = opps(p); const give = ai(p) ? RNG.coin() : await askYes(p, `Promise a gift to an opponent for ${d.name}'s bonus?`); if (give && foes.length){ const q = ai(p) ? foes.sort((a, b) => a.bf.length - b.bf.length)[0] : ((await askTarget(p, [], foes, 'Promise the gift to', false))?.player || foes[0]); card.giftTo = q.i; log(`${p.name} promises a gift to ${q.name}`, p.i); } }
+  if (d.rules.gift && !card.copy){ const foes = opps(p); const give = ai(p) ? RNG.coin() : await askYes(p, `Promise a gift to an opponent for ${d.name}'s bonus?`); if (give && foes.length){ const q = ai(p) ? foes.sort((a, b) => a.bf.length - b.bf.length)[0] : ((await askTarget(p, [], foes, 'Promise the gift to', false))?.player || foes[0]); card.giftTo = q.i; log(`${p.name} promises a gift to ${q.name}`, p.i); event('gift', { player: p, to: q }); } }
   if (fromCz){ p.cz = p.cz.filter(c => c !== card); p.casts[card.name] = (p.casts[card.name] || 0) + 1; }
   card.fromHand = p.hand.includes(card) && !free;
   if (fromCz){} else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); else { const j = p.ex.indexOf(card); if (j >= 0){ p.ex.splice(j, 1); delete card.onAdventure; } else { const g = p.gy.indexOf(card); if (g >= 0) p.gy.splice(g, 1); } } }
@@ -1413,7 +1417,7 @@ function canAttack(m){
 }
 function canBlock(b, a){
   const sb = stats(b), sa = stats(a);
-  if (b.tapped || !isCreature(b) || sb.kw.has('pacified') || sb.kw.has('cantblock')) return false;
+  if ((b.tapped && !(FR && FR.staticOn('BlockTapped', (S, c2) => FR.valid(S.ValidCard || 'Creature', b, c2)))) || !isCreature(b) || sb.kw.has('pacified') || sb.kw.has('cantblock')) return false;
   if (b.unleashed && (b.ctr || 0) > 0) return false;
   if (def(b.name).rules.decayed) return false;
   if (sa.kw.has('unblockable')) return false;
@@ -1434,7 +1438,7 @@ function canBlock(b, a){
 // one combat: attackers = [{ m, to: playerIndex }]
 async function combat(p, attackers){
   if (!attackers.length) return;
-  for (const a of attackers){ if (!has(a.m, 'vigilance')) a.m.tapped = true; a.m.attacking = a.to; }
+  for (const a of attackers){ if (!has(a.m, 'vigilance') && !(FR && FR.staticOn('AttackVigilance', (S, c2) => FR.valid(S.ValidCard || 'Creature', a.m, c2)))) a.m.tapped = true; a.m.attacking = a.to; }
   p.attackedTurn = true; G.attackersTurn = (G.attackersTurn || 0) + attackers.length;
   const byDef = {};
   attackers.forEach(a => (byDef[a.to] ||= []).push(a.m));
@@ -1452,7 +1456,7 @@ async function combat(p, attackers){
     if (ra.battleCry) for (const o of others) o.m.eot.push({ p: 1, tg: 0, kw: [] });
     if (ra.melee){ const n = new Set(attackers.map(x => x.to)).size; a.m.eot.push({ p: n, tg: n, kw: [] }); }
     if (ra.training && others.some(o => stats(o.m).p > stats(a.m).p)){ addCounter(a.m, 'P1P1', 1); event('train', { card: a.m }); }
-    if (ra.mentor){ const t = others.filter(o => stats(o.m).p < stats(a.m).p).sort((x, y) => threat(y.m) - threat(x.m))[0]; if (t) addCounter(t.m, 'P1P1', 1); }
+    if (ra.mentor){ const t = others.filter(o => stats(o.m).p < stats(a.m).p).sort((x, y) => threat(y.m) - threat(x.m))[0]; if (t){ addCounter(t.m, 'P1P1', 1); event('mentored', { card: t.m }); } }
     if (ra.dethrone){ const top = Math.max(...alive().map(q => q.life)); if (P(a.to).life >= top) addCounter(a.m, 'P1P1', 1); }
     if (ra.provoke){ const pool = P(a.to).bf.filter(o => isCreature(o)); const t = pool.sort((x, y) => threat(x) - threat(y))[0]; if (t){ t.tapped = false; t.mustBlock = { turn: G.turn, attacker: a.m.uid }; log(`${nm(a.m.name)} provokes ${nm(t.name)}`, p.i); } }
     if (ra.enlist){ const pool = p.bf.filter(o => isCreature(o) && !o.tapped && !o.sick && !attackers.some(x => x.m === o) && stats(o).p > 0); const t = pool.sort((x, y) => stats(y).p - stats(x).p)[0]; if (t && (ai(p) ? true : await askYes(p, `Enlist ${nm(t.name)} to add its power to ${nm(a.m.name)}?`))){ t.tapped = true; a.m.eot.push({ p: stats(t).p, tg: 0, kw: [] }); log(`${nm(a.m.name)} enlists ${nm(t.name)}`, p.i); event('enlist', { card: a.m, player: p }); } }
@@ -1482,6 +1486,7 @@ async function combat(p, attackers){
   }
   for (const [au, bl] of blocks) if (bl.length) log(`🛡️ ${bl.map(b => def(b.name).name).join(' + ')} block${bl.length === 1 ? 's' : ''} ${def(findPerm(au)?.name || '').name}`, bl[0].ctrl);
   for (const [au, bl] of blocks) for (const b of bl){ queueTriggers(ctrlOf(b), b, 'block'); b.blocking = au; event('block', { card: b }); }
+  event('blockersDeclared', { player: p });
   // ninjutsu: return an unblocked attacker to hand, put the ninja in attacking
   for (const c of p.hand.slice()){
     const nj = def(c.name).forge?.K?.find(k => /^Ninjutsu:|^Commander ninjutsu:/.test(k)); if (!nj) continue;
@@ -1542,7 +1547,7 @@ async function combat(p, attackers){
         } else if (!m.wasBlocked){
           if (s.kw.has('infect')){ P(a.to).poison += dmg; dealt += dmg; event('poison', { player: P(a.to) }); } else dealt += damagePlayer(P(a.to), dmg, src);
           hitPlayers.add(a.to); queueTriggers(p, m, 'hitPlayer'); p.combatHitTurn = true;
-          if (G.monarch === a.to && dealt > 0) { G.monarch = p.i; log(`👑 ${p.name} steals the monarchy`, p.i); event('monarch', { player: p }); }
+          if (G.monarch === a.to && dealt > 0 && !(FR && FR.staticOn('CantBecomeMonarch', (S, c2) => !S.ValidPlayer || FR.valid(S.ValidPlayer.replace(/^You$/, 'Player.You'), p, c2)))) { G.monarch = p.i; log(`👑 ${p.name} steals the monarchy`, p.i); event('monarch', { player: p }); }
           if (G.initiative === a.to && dealt > 0) await takeInitiative(p);
           if (dealt > 0 && def(m.name).rules.ingest){ const vq = P(a.to); if (vq.lib.length){ vq.ex.push(vq.lib.shift()); log(`${vq.name} exiles the top card (ingest)`, p.i); } }
           if (dealt > 0 && m.ciphered) for (const cname of m.ciphered){ const copy = { uid: uid(), name: cname }; log(`📜 Cipher: ${nm(cname)} copy`, p.i); await E.copySpell(p, copy); }
@@ -1596,6 +1601,7 @@ function cardScore(p, card, fromCz){
   return s;
 }
 async function botMain(p){
+  if (p.slavedTurn === G.turn) return;      // a controlled turn: the controller makes it do nothing useful
   // land
   if (p.landsPlayed < landsAllowed(p)){
     let lands = p.hand.filter(c => def(c.name).land);
@@ -1728,6 +1734,7 @@ async function payAbility(p, m, c, zone = 'Battlefield'){
   if (!plan || (c.tap && plan.some(s => s.m === m))) return false;
   pay(p, plan);
   for (const col of c.phy || []) if (!phyCols.includes(col)) loseLife(p, 2);
+  if (c.life) event('payLife', { player: p, amount: c.life });
   const pick = async (pool, n, title, low = true) => {
     const out = [];
     for (let i = 0; i < n; i++){
@@ -1777,7 +1784,7 @@ async function payOrSac(p, m, costStr, why){
   const c = parseForgeCost(costStr); if (!c) { toGrave(m, `is sacrificed (${why})`, true); return; }
   const affordable = planPayment(p, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0) && (!c.life || p.life > c.life);
   const want = affordable && (ai(p) ? (threat(m) > 2 || poolSize(p) - (c.mana || 0) - (c.colors || []).length >= 2) : await askYes(p, `${nm(m.name)} — ${why}: pay ${costStr}? (otherwise sacrifice it)`));
-  if (want && await payAbility(p, m, c)){ log(`${p.name} pays ${why} for ${nm(m.name)}`, p.i); if (why === 'cumulative upkeep') event('cumPaid', { card: m, player: p }); }
+  if (want && await payAbility(p, m, c)){ log(`${p.name} pays ${why} for ${nm(m.name)}`, p.i); if (why === 'cumulative upkeep') event('cumPaid', { card: m, player: p }); if (why === 'echo') event('echoPaid', { card: m, player: p }); }
   else toGrave(m, `is sacrificed (${why})`, true);
 }
 const scaleCost = (s, k) => String(s).split(/\s+/).flatMap(t => /^\d+$/.test(t) ? [String(+t * k)] : /^PayLife<(\d+)>$/.test(t) ? [`PayLife<${+t.match(/\d+/)[0] * k}>`] : Array(k).fill(t)).join(' ');
@@ -1811,7 +1818,7 @@ async function stationUp(p, m){
   const o = ai(p) ? pool.sort((a, b) => stats(b).p - stats(a).p)[0] : (await askTarget(p, pool, [], `Station ${nm(m.name)}: tap a creature`, true))?.perm;
   if (!o) return false;
   o.tapped = true; addCounter(m, 'CHARGE', stats(o).p);
-  log(`${p.name} stations ${nm(m.name)} with ${nm(o.name)} (${counterTotal(m, 'CHARGE')} charge)`, p.i);
+  log(`${p.name} stations ${nm(m.name)} with ${nm(o.name)} (${counterTotal(m, 'CHARGE')} charge)`, p.i); event('station', { card: m, player: p });
   await runTriggers(); return true;
 }
 /* ---- Rooms ---- */
@@ -1919,6 +1926,7 @@ function setDayNight(v){
 /* ---- dungeons and the initiative ---- */
 const DUNGEONS = ['lost_mine_of_phandelver', 'dungeon_of_the_mad_mage', 'tomb_of_annihilation'];
 async function venture(p, undercity){
+  if (FR && FR.staticOn('CantVenture', (S, c2) => !S.ValidPlayer || FR.valid(String(S.ValidPlayer).replace(/^You$/, 'Player.You'), p, c2))) return;
   if (!p.dungeon || (undercity && p.dungeon.script !== 'undercity' && p.dungeon.done)) p.dungeon = null;
   let C, room;
   if (!p.dungeon){
@@ -2142,6 +2150,7 @@ async function useAbility(p, m, a){
   const paid = await payAbility(p, m, a.cost);
   if (!paid) return false;
   log(`${p.name} uses ${d.name}`, p.i);
+  m.activations = (m.activations || 0) + 1;
   event('ability', { card: m, player: p });
   if (a.levelUp){ addCounter(m, 'LEVEL', 1); log(`${d.name} levels up (${(m.cn || {}).LEVEL})`, p.i); await runTriggers(); return true; }
   if (a.classLevel){ if (a.classLevel !== (m.classLevel || 1) + 1){ log(`${d.name}: level up one step at a time`, p.i); return false; } m.classLevel = a.classLevel; log(`${d.name} reaches level ${a.classLevel}`, p.i); await runTriggers(); return true; }
@@ -2440,6 +2449,7 @@ async function takeTurn(p){
   // phasing: phased-out permanents return, permanents with phasing leave
   phaseIn(p);
   for (const m of p.bf.slice()) if (def(m.name).rules.phasing) phaseOut(m);
+  const slaved = G.mindslaved?.[p.i]; if (slaved != null){ delete G.mindslaved[p.i]; p.slavedTurn = G.turn; log(`🧠 ${P(slaved).name} controls ${p.name}'s turn`, slaved); }
   const skip = (G.skips || []).filter(k => k.i === p.i);
   const skipped = ph => { const k = skip.find(k => k.phase === ph); if (k){ G.skips.splice(G.skips.indexOf(k), 1); log(`${p.name} skips their ${ph} step`, p.i); return true; } return false; };
   const skipUntap = skipped('untap');
@@ -2448,7 +2458,8 @@ async function takeTurn(p){
     m.sick = false; m.usedLoyalty = false; m.wasBlocked = false; m.removedFromCombat = false;
     if (m.tapped){ if (FR && FR.replace('Untap', { card: m }).cancel) continue; m.tapped = false; event('untap', { card: m }); }
   }
-  for (const q of G.players){ q.spentTurn = 0; q.damagedTurn = false; q.castTurn = 0; q.combatHitTurn = false; q.lifeGainedTurn = 0; q.drawnTurn = 0; q.lifeLostTurn = 0; q.attackedTurn = false; q.leftBfTurn = false; q.landTurn = false; for (const m of q.bf) m.enteredThisTurn = false; }
+  G.maxHitTurn = 0;
+  for (const q of G.players){ q.sacTurn = 0; q.spentTurn = 0; q.damagedTurn = false; q.castTurn = 0; q.combatHitTurn = false; q.lifeGainedTurn = 0; q.drawnTurn = 0; q.lifeLostTurn = 0; q.attackedTurn = false; q.leftBfTurn = false; q.landTurn = false; for (const m of q.bf) m.enteredThisTurn = false; }
   G.trigCount = 0; G.loopWarned = false; G.attackersTurn = 0; G.diedThisTurn = 0; G.castThisTurn = 0; G.countersTurn = 0; G.leftGyTurn = 0; G.damageTurn = 0; G.stack = [];
   G.effects = (G.effects || []).filter(e => e.until !== 'NextTurn:' + p.i);
   if (p.protTurn != null && p.protTurn < G.turn) { p.prot = []; }
@@ -2491,7 +2502,7 @@ async function takeTurn(p){
   await runTriggers();
   await rollToVisit(p);
   if (G.plane && ai(p)) await planarRoll(p);
-  if (p.bot || G.autopilot) await botMain(p); else await humanPhase(p, 'main1');
+  if (p.slavedTurn === G.turn) {} else if (p.bot || G.autopilot) await botMain(p); else await humanPhase(p, 'main1');
   if (G.over || p.lost) return;
   let combats = 1;
   if (G.skipCombat){ combats = 0; G.skipCombat = false; }
@@ -2507,7 +2518,7 @@ async function takeTurn(p){
       let sum = 0, cost = 0; for (const o of weak){ if (sum >= vd.rules.crew) break; sum += stats(o).p; cost += stats(o).p; }
       if (sum >= vd.rules.crew && (vd.p || 0) > cost) await crewVehicle(p, v, vd.rules.crew);
     }
-    const atk = (p.bot || G.autopilot) ? botAttacks(p) : await askAttacks(p);
+    const atk = p.slavedTurn === G.turn ? [] : (p.bot || G.autopilot) ? botAttacks(p) : await askAttacks(p);
     await combat(p, atk);
     if (G.extraCombat){ G.extraCombat = false; combats++; for (const m of p.bf) if (isCreature(m)) m.tapped = false; }
     if (G.over || p.lost) return;
@@ -2532,7 +2543,7 @@ async function takeTurn(p){
   await endTurnKeywords(p);
   // cleanup
   if (p.bot || G.autopilot) botDiscard(p); else while (p.hand.length > 7){ const c = await askCard(p, p.hand, `Discard down to 7 (${p.hand.length - 7} more)`) || p.hand[0]; p.hand.splice(p.hand.indexOf(c), 1); p.gy.push(c); }
-  for (const q of G.players) for (const m of q.bf){ m.dmg = 0; m.eot = []; m.deathtouched = false; m.regen = 0; }
+  for (const q of G.players) for (const m of q.bf){ if (!(FR && FR.staticOn('NoCleanupDamage', (S, c2) => !S.ValidCard || FR.valid(S.ValidCard, m, c2)))) m.dmg = 0; m.eot = []; m.deathtouched = false; m.regen = 0; }
   // "until end of turn" effects end; borrowed creatures go home
   G.effects = (G.effects || []).filter(e => !e.until || e.until === 'Permanent' || (e.until !== 'EOT' && e.until !== 'UntilEndOfTurn' && e.until !== 'EndOfTurn'));
   G.delayed = (G.delayed || []).filter(dl => !dl.done && G.turn - dl.turn < 6);
@@ -2595,6 +2606,18 @@ const E = {
   chooseModes: (p, name, labels, n) => chooseModes(p, name, labels, n),
   canPayMana: (q, str) => { const k = parseForgeCost(str); return !!(k && planPayment(q, { g: k.mana || 0, col: k.colors || [], hy: k.hy || [], x: 0 }, 0)); },
   payMana: async (q, str) => { const k = parseForgeCost(str); if (!k) return false; const plan = planPayment(q, { g: k.mana || 0, col: k.colors || [], hy: k.hy || [], x: 0 }, 0); if (!plan) return false; pay(q, plan); return true; },
+  giveControl: (o, to) => { const from = ctrlOf(o), dest = P(to); if (!from || !dest || from === dest) return; if (FR && FR.staticOn('CantGainControl', (S, c2) => !S.ValidCard || FR.valid(S.ValidCard, o, c2))) return; from.bf = from.bf.filter(x => x !== o); o.ctrl = to; dest.bf.push(o); event('control', { card: o, player: dest }); },
+  restartGame: async (p0, prm, src) => {
+    const kept = c => !!(src && c.exiledBy === src.uid);
+    log('🔄 The game restarts', p0.i);
+    for (const q of G.players){
+      const all = [...q.bf.map(m => ({ uid: m.uid, name: m.name.split('§')[0], token: m.token })).filter(c => !c.token), ...q.hand, ...q.gy, ...q.lib, ...q.ex.filter(c => !kept(c))];
+      q.bf = []; q.hand = []; q.gy = []; q.ex = q.ex.filter(kept); q.lib = []; q.cz = [];
+      for (const c of all){ if (q.cmdNames.includes(c.name)) q.cz.push({ uid: c.uid, name: c.name }); else q.lib.push({ uid: c.uid, name: c.name }); }
+      shuffle(q.lib); q.life = q.startLife || 40; q.poison = 0; q.cmdDmg = {}; q.casts = {}; draw(q, 7);
+    }
+    G.active = p0.i;   // the cards Karn exiled come back through its own next step
+  },
   payWard: async (q, w, o) => {
     const c = parseForgeCost(/^\d+$/.test(String(w)) ? String(w) : String(w)); if (!c) return false;
     const can = (!c.life || q.life > c.life) && planPayment(q, { g: c.mana || 0, col: c.colors || [], hy: c.hy || [], x: 0 }, 0) && (!c.discard || q.hand.length);
@@ -3020,7 +3043,8 @@ function rollDice(p, sides, n, title, outcomes = [], ignoreLower = 0, diff = fal
   });
 }
 function flipCoin(p, title, winText = '', loseText = ''){
-  if (G.autopilot || ai(p) || G.fast) return Promise.resolve(RNG.coin());
+  const thumbs = FR && FR.staticOn('FlipCoinDoubler', (S, c2) => !S.ValidPlayer || FR.valid(String(S.ValidPlayer).replace(/^You$/, 'Player.You'), p, c2));
+  if (G.autopilot || ai(p) || G.fast) return Promise.resolve(thumbs ? (RNG.coin() || RNG.coin()) : RNG.coin());
   return new Promise(res => {
     DS.sheet(`<h2>${esc(title)}</h2>
       ${winText ? `<div class="outc"><b>Win</b> · ${esc(winText)}</div>` : ''}${loseText ? `<div class="outc"><b>Lose</b> · ${esc(loseText)}</div>` : ''}
@@ -3417,5 +3441,5 @@ function diceTool(back, embed){
 }
 
 // public for testing
-window.Play = { get G(){ return G; }, _: { setupUnfinity, openAttraction, rollToVisit, putSticker, unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, gyCasts, castFromGy, castOptions, castWithOption, gyActions, useGyAction, endTurnKeywords, upkeepKeywords, suspendCard, stationUp, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
+window.Play = { get G(){ return G; }, _: { useLoyalty, setupUnfinity, openAttraction, rollToVisit, putSticker, unlockDoor, specialize, castFaceDown, turnFaceUp, castMutate, venture, takeInitiative, ringTempts, phaseOut, phaseIn, setDayNight, takeTurn, enterBattlefield, P: i => G.players[i], cast, stats, def, runTriggers, draw, manaSources, planPayment, castCost, toGrave, combat, botBlocks, useAbility, useZoneAbility, zoneActs, gyCasts, castFromGy, castOptions, castWithOption, gyActions, useGyAction, endTurnKeywords, upkeepKeywords, suspendCard, stationUp, rollDice, flipCoin, askOption, sortTop, diceTool, counterSheet, playLand, poolSize, cycle: cycleCard, FR: () => FR }, setG: g => { G = g; }, startGame, deckFor, checkDecks, setup, def, stats, botAttacks, botBlocks, planPayment, parseCost, manaSources, precons };
 })();
