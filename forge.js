@@ -362,7 +362,16 @@ function runtime(E){
       case 'TargetedPlayerCtrl': return (ctx.tgts || []).filter(isPlayer).includes(ctrlOf(o));
       case 'DefenderCtrl': return ctrlOf(o) === ctx.trig?.defender;
       case 'RememberedPlayerCtrl': return (ctx.remembered || []).filter(isPlayer).includes(ctrlOf(o));
-      case 'wasCast': case 'wasCastByYou': case 'wasCastFromYourHandByYou': case 'wasCastFromYourHand': return true;
+      case 'wasCast': case 'wasCastByYou': return true;
+      case 'wasCastFromYourHandByYou': case 'wasCastFromYourHand': case 'wasCastFromTheirHand': case 'wasCastFromHand': return (o.castFrom || 'Hand') === 'Hand';
+      case 'wasCastFromGraveyard': case 'wasCastFromYourGraveyard': return o.castFrom === 'Graveyard';
+      case 'wasCastFromExile': return o.castFrom === 'Exile';
+      case 'Teamwork': return !!o.teamwork;
+      case 'Offspring': return !!o.offspring;
+      case 'Spectacle': return !!o.spectacle;
+      case 'Madness': return !!o.madnessCast;
+      case 'wasCastFromLibrary': return o.castFrom === 'Library';
+      case 'wasCastFromCommand': return o.castFrom === 'Command';
       case 'kicked': return false;
       case 'EffectSource': return src && o.uid === src.uid;
       case 'faceDown': return false;
@@ -462,7 +471,7 @@ function runtime(E){
     if ((m = s.match(/^Number\$(-?\d+)/))) return +m[1];
     if ((m = s.match(/^SVar\$(\w+)/))) return amount(m[1], ctx, depth);
     // "Targeted$CardPower", "TriggeredCard$CardPower", "Remembered$CardManaCost", "Defined$..."
-    if ((m = s.match(/^(Targeted|TriggeredCard|TriggeredCardLKICopy|TriggeredAttacker|Remembered|RememberedLKI|ParentTarget|Enchanted|Equipped|Self|TriggeredSource|TriggeredObjectLKICopy|TriggeredNewCardLKICopy|ChosenCard|ExiledWith|Imprinted|Imprinted)\$(\w+)/))){
+    if ((m = s.match(/^(Collected|Targeted|TriggeredCard|TriggeredCardLKICopy|TriggeredAttacker|Remembered|RememberedLKI|ParentTarget|Enchanted|Equipped|Self|TriggeredSource|TriggeredObjectLKICopy|TriggeredNewCardLKICopy|ChosenCard|ExiledWith|Imprinted|Imprinted)\$(\w+)/))){
       const list = defined(m[1], ctx);
       if (m[2] === 'Amount') return list.length;
       return list.reduce((a, o) => a + cardNum(o, m[2]), 0);
@@ -558,8 +567,15 @@ function runtime(E){
       case 'CardNumTypes': return (E.def((ctx.srcPerm || ctx.src).name).types || []).length;
       case 'UrzaLands': return me.bf.filter(o => (E.def(o.name).sub || []).some(t => /^Urza/.test(t))).length;
       case 'Presence_Dragon': return me.bf.some(o => (E.def(o.name).sub || []).includes('Dragon')) ? 1 : 0;
-      case 'PromisedGift': case 'Madness': case 'TimesMutated': case 'wasCastFromExile': case 'Ignore': case 'Void': case 'Adamant': case 'wasCastFromGraveyard': case 'Teamwork':
-      case 'OptionalGenericCostPaid': case 'Bargained': case 'AltCost': case 'DraftNotesHighest': case 'ManaPool': return 0;
+      case 'Teamwork': return ctx.src && ctx.src.teamwork ? 1 : 0;
+      case 'Madness': return ctx.src && ctx.src.madnessCast ? 1 : 0;
+      case 'wasCastFromExile': return ctx.src && ctx.src.castFrom === 'Exile' ? 1 : 0;
+      case 'wasCastFromGraveyard': return ctx.src && ctx.src.castFrom === 'Graveyard' ? 1 : 0;
+      case 'PromisedGift': case 'TimesMutated': case 'Ignore': case 'Void': case 'Adamant':
+      case 'OptionalGenericCostPaid': { const k = rest.split('.'); const paid = !!(ctx.src && ctx.src.optPaid); return k.length >= 3 ? +(paid ? k[1] : k[2]) : paid ? 1 : 0; }
+      case 'AltCost': { const k = rest.split('.'); const paid = !!(ctx.src && ctx.src.altPaid); return k.length >= 3 ? +(paid ? k[1] : k[2]) : paid ? 1 : 0; }
+      case 'Bargained': { const k = rest.split('.'); const paid = !!(ctx.src && ctx.src.bargained); return k.length >= 3 ? +(paid ? k[1] : k[2]) : paid ? 1 : 0; }
+      case 'DraftNotesHighest': case 'ManaPool': return 0;
       case 'wasCastFromYourHandByYou': case 'IfCastInOwnMainPhase': case 'Blessing': return /\.(\d+)\.(\d+)/.test(rest) ? +rest.split('.')[1] : 1;
       case 'OppGreatestLifeTotal': return Math.max(0, ...E.opps(me).map(q => q.life));
       case 'LastStateBattlefieldWithFallback': case 'LastStateBattlefield': return E.allPerms().filter(o => valid(rest.trim(), o, ctx)).length;
@@ -629,6 +645,7 @@ function runtime(E){
         case 'Opponent': out.push(...E.opps(ctx.p)); break;
         case 'Player': out.push(...E.alive()); break;
         case 'Self': case 'EffectSource': case 'OriginalHost': if (self) out.push(self); break;
+        case 'Collected': out.push(...((ctx.src && ctx.src.collected) || [])); break;
         case 'Targeted': case 'TargetedCard': case 'ThisTargetedCard': out.push(...(ctx.tgts?.length ? ctx.tgts : ctx.parentTgts || [])); break;
         case 'TargetedPlayer': out.push(...(ctx.tgts?.length ? ctx.tgts : ctx.parentTgts || []).filter(isPlayer)); break;
         case 'ParentTarget': out.push(...(ctx.parentTgts || ctx.tgts || [])); break;
@@ -698,6 +715,26 @@ function runtime(E){
     if (sa.api === 'PutCounter') return /M1M1/.test(sa.p.CounterType || '');
     return false;
   }
+  // "can't be the target of …" statics
+  function cantTarget(o, sa, ctx, zone){
+    const src = ctx.srcPerm || ctx.src, isSpell = !!src && !E.findPerm(src.uid);
+    const list = staticsOf('CantTarget');
+    if (ctx.src) for (const pr of selfStatics(ctx.src, 'CantTarget', ctx.p, 'Stack')) list.push(pr);
+    for (const [S, c2] of list){
+      const zones = (S.AffectedZone || 'Battlefield').split(',');
+      if (!zones.includes(zone === 'Battlefield' || !zone ? 'Battlefield' : zone)) continue;
+      if (S.ValidTarget && !valid(S.ValidTarget, o, c2)) continue;
+      if (S.ValidSource && !(src && valid(S.ValidSource, src, c2))) continue;
+      if (S.ValidSA){ const kinds = S.ValidSA.split(','); const ok = kinds.some(k => k === 'Spell' ? isSpell : k === 'Activated' ? !isSpell && !ctx.trig : k === 'Triggered' ? !!ctx.trig : true); if (!ok) continue; }
+      if (S.Activator){ const a = S.Activator; if (/Opponent/.test(a) ? ctx.p === c2.p : /^You/.test(a) ? ctx.p !== c2.p : false) continue; }
+      if (S.SourceCanOnlyTarget && !(new RegExp('^(' + S.SourceCanOnlyTarget + ')').test(sa.p.ValidTgts || ''))) continue;
+      return true;
+    }
+    return false;
+  }
+  function shieldedFrom(q, ctx){
+    return staticOn('CantDiscard', (S, c2) => (S.ValidPlayer === 'You' ? c2.p === q : true) && (!/OppCtrl/.test(S.ValidCause || '') || ctx.p !== c2.p) && ctx.p !== q);
+  }
   async function chooseTargets(sa, ctx){
     const p = sa.p;
     if (!p.ValidTgts) return [];
@@ -718,7 +755,9 @@ function runtime(E){
     for (const o of pool){
       if (!valid(p.ValidTgts, o, ctx)) continue;
       const ignShroud = staticOn('IgnoreShroud', (S, c2) => !S.ValidCard || valid(S.ValidCard, o, c2));
-      if (zone === 'Battlefield' && ctrlOf(o) !== ctx.p && (E.has(o, 'hexproof') || (E.has(o, 'shroud') && !ignShroud))) continue;
+      const ignHex = staticOn('IgnoreHexproof', (S, c2) => (S.Activator !== 'You' || c2.p === ctx.p) && (!(S.ValidEntity || S.ValidCard) || valid(S.ValidEntity || S.ValidCard, o, c2)));
+      if (zone === 'Battlefield' && ctrlOf(o) !== ctx.p && ((E.has(o, 'hexproof') && !ignHex) || (E.has(o, 'shroud') && !ignShroud))) continue;
+      if (cantTarget(o, sa, ctx, zone)) continue;
       if (zone === 'Battlefield' && E.has(o, 'shroud') && !ignShroud) continue;
       if (zone === 'Battlefield' && protectedFrom(o, ctx.srcPerm || ctx.src)) continue;
       if (p.TargetUnique && (ctx.parentTgts || []).includes(o)) continue;
@@ -727,6 +766,11 @@ function runtime(E){
     let min = p.TargetMin != null ? amount(p.TargetMin, ctx) : 1, max = p.TargetMax != null ? amount(p.TargetMax, ctx) : 1;
     if (max < min) max = min;
     if (!objs.length) return [];
+    for (const [S, c2] of staticsOf('MustTarget')){
+      if (/OppCtrl/.test(S.ValidSA || '') && c2.p === ctx.p) continue;
+      const must = objs.filter(o => !isPlayer(o) && valid(S.ValidTarget, o, c2));
+      if (must.length){ objs.length = 0; objs.push(...must); break; }
+    }
     const bad = harmful(sa);
     if (ctx.src?.overloaded){ const all = objs.filter(o => !isPlayer(o) && (bad ? ctrlOf(o) !== ctx.p : ctrlOf(o) === ctx.p)); return wardCheck(all.length ? all : objs.filter(o => !isPlayer(o)), ctx); }
     if (ctx.src?.striveMax != null) max = Math.min(max, ctx.src.striveMax);
@@ -761,11 +805,31 @@ function runtime(E){
       if (!isPerm(o) || ctrlOf(o) === ctx.p) continue;
       const w = E.def(o.name).rules?.ward ?? (E.stats(o).granted || []).map(g => g.kw).find(k => /^Ward:/.test(k || ''))?.slice(5);
       if (w == null) continue;
+      if (staticsOf('DisableTriggers').some(([S, c2]) => /Ward/.test(S.ValidTrigger || '') && (!S.ValidCard || valid(S.ValidCard.replace('+inZoneBattlefield', ''), o, c2)))) continue;
       if (!(await E.payWard(ctx.p, w, o))){ E.log(`🛡️ ${E.def(o.name).name}'s ward counters ${E.def(ctx.src.name).name}`, ctrlOf(o).i); return null; }
     }
     return list;
   }
   /* ---------- conditions ---------- */
+  // Forge phase names → the engine's phases
+  function phaseIs(list){
+    const ph = E.G().phase, map = { untap:'Untap', upkeep:'Upkeep', draw:'Draw', main1:'Main1', combat:'Combat', main2:'Main2', end:'End of Turn' };
+    const now = map[ph] || ph;
+    return String(list).split(',').some(x => { x = x.trim(); if (x.includes('->')){ const order = ['Untap','Upkeep','Draw','Main1','Combat','Main2','End of Turn','Cleanup']; const [a, b] = x.split('->').map(y => /Combat|Attack|Block|Damage/.test(y) ? 'Combat' : y.trim()); const i = order.indexOf(now); return i >= order.indexOf(a) && i <= order.indexOf(b || 'Cleanup'); } if (/Combat|Attack|Block|Damage/.test(x)) return now === 'Combat'; return x === now || (x === 'End' && now === 'End of Turn'); });
+  }
+  // every static of a mode in play: [S, ctx] pairs (battlefield, effects, command zone)
+  function staticsOf(mode){
+    const out = [];
+    for (const q of E.G().players) for (const m of q.bf){ const C = E.def(m.name).forge; if (!C) continue; for (const S of C.S){ if (!String(S.Mode).split(',').includes(mode)) continue; const ctx = { C, src: m, srcPerm: m, p: q, remembered: [], chosen: { type: m.chosenType, name: m.namedCard, color: m.chosenColor } }; if (condOK(S, ctx)) out.push([S, ctx]); } }
+    for (const eff of E.G().effects || []) for (const S of eff.statics || []){ if (!String(S.Mode).split(',').includes(mode)) continue; out.push([S, { C: eff.C, src: eff.src, p: P(eff.ctrl), remembered: eff.remembered || [] }]); }
+    for (const co of E.commandObjects ? E.commandObjects() : []){ const C = E.def(co.name).forge; if (!C) continue; for (const S of C.S){ if (!String(S.Mode).split(',').includes(mode)) continue; const ctx = { C, src: co, srcPerm: null, p: P(co.ctrl), remembered: co.remembered || [] }; if (condOK(S, ctx)) out.push([S, ctx]); } }
+    return out;
+  }
+  // a card's own statics that work from where it is (EffectZone$ All / Hand / Graveyard…)
+  function selfStatics(card, mode, p, zone){
+    const C = E.def(card.name).forge; if (!C) return [];
+    return C.S.filter(S => String(S.Mode).split(',').includes(mode) && (S.EffectZone === 'All' || (S.EffectZone || 'Battlefield').split(',').includes(zone))).map(S => [S, { C, src: card, p, remembered: [] }]).filter(([S, ctx]) => condOK(S, ctx));
+  }
   function condOK(p, ctx){
     if (p.ConditionPresent || p.IsPresent){
       const ex = p.ConditionPresent || p.IsPresent;
@@ -784,6 +848,9 @@ function runtime(E){
     }
     if (p.ConditionDefined && p.ConditionPresent == null){ /* rare */ }
     if (p.ConditionPlayerTurn === 'True' && E.G().active !== ctx.p.i) return false;
+    if ((p.Condition === 'PlayerTurn' || p.PlayerTurn === 'True' || p.PlayerTurn === 'You') && E.G().active !== ctx.p?.i) return false;
+    if ((p.Condition === 'NotPlayerTurn' || p.PlayerTurn === 'Opponent' || p.OpponentTurn === 'True') && E.G().active === ctx.p?.i) return false;
+    if (p.Phases && !phaseIs(p.Phases)) return false;
     if (p.ConditionYourTurn === 'True' && E.G().active !== ctx.p.i) return false;
     if (p.Condition === 'Kicked') return (ctx.src?.kicked || 0) > 0;
     if (p.Condition === 'Blessing' || p.ConditionBlessing === 'True'){ const me = ctx.p; if (!(me.blessing || me.bf.length >= 10)) return false; me.blessing = true; }
@@ -893,9 +960,19 @@ function runtime(E){
   /* ---------- the effects ---------- */
   const targetsOr = (p, ctx, dflt) => ctx.tgts?.length ? ctx.tgts : defined(p.Defined || dflt, ctx);
   const API = {
-    async Draw(p, ctx){ const who = targetsOr(p, ctx, 'You').filter(isPlayer); const n = amount(p.NumCards ?? 1, ctx); for (const q of who){ await (E.drawAsk || E.draw)(q, n); E.log(`${q.name} draws ${n}`, q.i); } },
+    async Draw(p, ctx){ const who = targetsOr(p, ctx, 'You').filter(isPlayer); const n = amount(p.NumCards ?? 1, ctx); for (const q of who){
+        let k = n, also = null;
+        for (const h of replList('DrawCards')){
+          if (h.R.ValidPlayer && !vmatch(h.R.ValidPlayer, q, h.ctx)) continue;
+          const m = (h.R.Number || '').match(/^GE(\d+)$/); if (m && k < +m[1]) continue;
+          if (/Each/.test(h.R.ReplaceWith || '')){ k = 1; also = h.ctx.p; E.log(`${E.def(h.ctx.src.name).name}: instead each draws one`, h.ctx.p.i); }
+          else if (/PlusOne|Plus/.test(h.R.ReplaceWith || '')) k += 1;
+        }
+        await (E.drawAsk || E.draw)(q, k); E.log(`${q.name} draws ${k}`, q.i);
+        if (also && also !== q) await (E.drawAsk || E.draw)(also, 1);
+      } },
     async Discard(p, ctx){
-      const who = targetsOr(p, ctx, 'You').filter(isPlayer), n = p.Mode === 'Hand' ? 99 : amount(p.NumCards ?? 1, ctx);
+      const who = targetsOr(p, ctx, 'You').filter(isPlayer).filter(q => !shieldedFrom(q, ctx)), n = p.Mode === 'Hand' ? 99 : amount(p.NumCards ?? 1, ctx);
       for (const q of who){
         let list = q.hand.slice();
         if (p.DiscardValid) list = list.filter(c => valid(p.DiscardValid, c, Object.assign({}, ctx, { p: q })));
@@ -931,7 +1008,7 @@ function runtime(E){
     async DestroyAll(p, ctx){ const list = E.allPerms().filter(o => valid(p.ValidCards || 'Card', o, ctx)); for (const o of list) E.toGrave(o, null); E.log(`${E.def(ctx.src.name).name} destroys ${list.length} permanent${list.length === 1 ? '' : 's'}`, ctx.p.i); if (p.RememberDestroyed === 'True') ctx.remembered.push(...list); },
     async Sacrifice(p, ctx){
       if (p.SacValid === 'Self' || p.SacValid === 'Card.Self' || (!p.SacValid && !p.Defined)){ const s = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s) E.toGrave(s, 'is sacrificed'); return; }
-      const who = targetsOr(p, ctx, 'You').filter(isPlayer), n = amount(p.Amount ?? 1, ctx);
+      const who = targetsOr(p, ctx, 'You').filter(isPlayer).filter(q => !shieldedFrom(q, ctx)), n = amount(p.Amount ?? 1, ctx);
       for (const q of who){
         const pool = q.bf.filter(o => valid(p.SacValid || 'Permanent', o, Object.assign({}, ctx, { p: q })));
         const pick = E.ai(q) ? pool.sort((a, b) => E.threat(a) - E.threat(b)).slice(0, n) : await pickCards(Object.assign({}, ctx, { p: q }), pool, Math.min(n, pool.length), 'Sacrifice', 'low', q);
@@ -992,7 +1069,9 @@ function runtime(E){
       E.event('scry', { player: q });
     },
     async Surveil(p, ctx){
-      const q = ctx.p, n = Math.min(amount(p.Amount ?? 1, ctx), q.lib.length); if (!n) return;
+      const q = ctx.p; let n0 = amount(p.Amount ?? 1, ctx);
+      for (const [S, c2] of staticsOf('SurveilNum')) if (!S.ValidPlayer || (S.ValidPlayer === 'You' ? c2.p === q : true)) n0 += +S.Num || 0;
+      const n = Math.min(n0, q.lib.length); if (!n) return;
       const top = q.lib.splice(0, n);
       const { keep, away } = await E.sortTop(q, top, `Surveil ${n}`, 'Graveyard');
       q.lib.unshift(...keep); q.gy.push(...away);
@@ -1146,6 +1225,7 @@ function runtime(E){
     async Amass(p, ctx){ let army = ctx.p.bf.find(o => (E.def(o.name).sub || []).includes('Army')); if (!army) [army] = await makeTokens('b_0_0_army', 1, ctx.p, ctx); if (army) E.addCounter(army, 'P1P1', amount(p.Num ?? 1, ctx)); },
     async BecomeMonarch(p, ctx){ const q = defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p; E.G().monarch = q.i; E.log(`👑 ${q.name} becomes the monarch`, q.i); },
     async Charm(p, ctx){
+      E.event('dilemma', { player: ctx.p });
       const names = (p.Choices || '').split(',').map(s => s.trim());
       const n = amount(p.CharmNum ?? 1, ctx), modes = names.map(nm => ({ nm, sa: sv(ctx.C, nm) })).filter(m => m.sa);
       let pick;
@@ -1257,7 +1337,7 @@ function runtime(E){
     },
     async Fog(p, ctx){ E.G().fog = E.G().turn; },
     async Bounce(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) await moveTo(o, 'Hand', ctx); },
-    async Earthbend(p, ctx){ const land = (ctx.tgts || []).find(isPerm) || ctx.p.bf.find(o => E.def(o.name).land); if (land){ E.addCounter(land, 'P1P1', amount(p.Num ?? 1, ctx)); (land.perm ||= []).push({ p:0, tg:0, kw:['haste'], setP:0, setT:0, creature:true }); } },
+    async Earthbend(p, ctx){ E.event('elementalBend', { player: ctx.p }); const land = (ctx.tgts || []).find(isPerm) || ctx.p.bf.find(o => E.def(o.name).land); if (land){ E.addCounter(land, 'P1P1', amount(p.Num ?? 1, ctx)); (land.perm ||= []).push({ p:0, tg:0, kw:['haste'], setP:0, setT:0, creature:true }); } },
 
     async CountersPut(p, ctx){ return API.PutCounter(p, ctx); },
     async Play(p, ctx){
@@ -1466,9 +1546,39 @@ function runtime(E){
       const to = (p.ChangeColorWord || p.ChangeTypeWord || '').split(' ')[1];
       for (const o of list) await E.changeText(ctx.p, o, { kind, fixedTo: to && !/^Choose/.test(to) ? to : null, forbidden: (p.ForbiddenNewTypes || '').split(',').filter(Boolean), permanent: /Permanent|AsLongAsInPlay/.test(p.Duration || '') });
     },
-    async BidLife(p, ctx){ const t = (ctx.tgts || []).find(isPerm); if (!t) return; const bidders = E.G().players.filter(q => !q.lost); let bid = 1, top = ctx.p; for (const q of bidders) if (q !== top && q.life - 10 > bid && E.ai(q)){ bid += 1; top = q; } loseLife(top, bid); E.giveControl?.(t, top.i); E.log(`${top.name} wins the bid (${bid} life)`, top.i); },
+    async BidLife(p, ctx){
+      const G = E.G(), t = (ctx.tgts || [])[0];
+      let bidders = G.players.filter(q => !q.lost);
+      if (p.OtherBidder === 'TargetedController' && t){ const tc = isPerm(t) ? ctrlOf(t) : E.G().players.find(q => (E.G().stack || []).includes(t) && q.i === (t.ctrl ?? t.owner)) || P(t.owner ?? 0); bidders = [ctx.p, tc].filter((q, i, a) => q && a.indexOf(q) === i); }
+      const order = [...bidders.slice(bidders.indexOf(ctx.p)), ...bidders.slice(0, bidders.indexOf(ctx.p))];
+      const maxAI = +(p.AIBidMax || 8);
+      let high = p.StartBidding === 'Any' ? (E.ai(ctx.p) ? 1 : await E.askNumber('Your opening bid (life)', 0, ctx.p.life, 1)) : +(p.StartBidding || 0), top = ctx.p;
+      E.log(`${ctx.p.name} opens the bidding at ${high}`, ctx.p.i);
+      let passes = 0, k = 1;
+      while (passes < order.length - 1 && k < 400){
+        const q = order[k % order.length]; k++;
+        if (q === top){ continue; }
+        let raise = null;
+        if (E.ai(q)) raise = high + 1 <= maxAI && q.life - (high + 1) > 10 ? high + 1 : null;
+        else { const n = await E.askNumber(`High bid is ${high} life (${top.name}). Bid more, or 0 to pass`, 0, q.life, 0); raise = n > high ? n : null; }
+        if (raise == null){ passes++; continue; }
+        high = raise; top = q; passes = 0; E.log(`${q.name} bids ${high} life`, q.i);
+      }
+      E.log(`${top.name} wins the bidding at ${high} life`, top.i);
+      const sub = p.BidSubAbility && sv(ctx.C, p.BidSubAbility);
+      if (sub) await run(sub, Object.assign({}, ctx, { C: Object.assign({}, ctx.C, { svars: Object.assign({}, ctx.C.svars, { X: 'Number$' + high }) }), remembered: [top] }));
+      else { loseLife(top, high); if (t && isPerm(t)) E.giveControl?.(t, top.i); }
+    },
     async Subgame(p, ctx){ E.log('Subgame (Shahrazad) is played out as a coin flip here', ctx.p.i); for (const q of E.G().players.filter(x => !x.lost)) if (!(await E.flipCoin(q, 'Shahrazad subgame: flip to win the subgame'))) loseLife(q, Math.ceil(q.life / 2)); },
-    async Assimilate(p, ctx){ const list = defined(p.Defined || 'ChosenCard', ctx).filter(o => !isPlayer(o)); for (const c of list) E.log(`${ctx.p.name} assimilates ${E.def(c.name).name}`, ctx.p.i); },
+    async Assimilate(p, ctx){
+      const list = (ctx.tgts?.length ? ctx.tgts : defined(p.Defined || 'ChosenCard', ctx)).filter(o => !isPlayer(o));
+      for (const c of list){
+        const m = isPerm(c) ? (E.giveControl?.(c, ctx.p.i), c) : await moveTo(c, 'Battlefield', ctx, { GainControl: 'True' });
+        if (!m) continue;
+        E.addCounter(m, 'P1P1', 1); (m.perm ||= []).push({ p: 0, tg: 0, kw: [], creature: true, artifact: true, setSub: ['Borg'] });
+        E.log(`${ctx.p.name} assimilates ${E.def(m.name).name}`, ctx.p.i);
+      }
+    },
     async ControlPlayer(p, ctx){ const q = (ctx.tgts || []).find(isPlayer); if (q){ (E.G().mindslaved ||= {})[q.i] = ctx.p.i; E.log(`${ctx.p.name} will control ${q.name}'s next turn`, ctx.p.i); } },
     async Radiation(p, ctx){
       const who = (ctx.tgts?.filter(isPlayer).length ? ctx.tgts.filter(isPlayer) : defined(p.Defined || 'You', ctx)).filter(isPlayer);
@@ -1576,7 +1686,7 @@ function runtime(E){
     async Conjure(p, ctx){ const n = String(p.Cards || '').split(',')[0]?.trim(); if (n) ctx.p.hand.push({ uid: 'cj' + RNG.id(), name: n }); },
     async Camouflage(){}, async Collect(){}, async Forage(p, ctx){ const q = ctx.p; E.event("forage", { player: q }); if (q.gy.length >= 3) q.ex.push(...q.gy.splice(0, 3)); },
     async Harness(){}, async Offspring(){}, async PlayLandVariant(){}, async ClassLevelUp(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2) s2.classLevel = (s2.classLevel || 1) + 1; },
-    async Suspect(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ o.suspected = true; (o.perm ||= []).push({ p:0, tg:0, kw:['menace', 'cantblock'] }); } },
+    async Suspect(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ if (staticOn('CantBeSuspected', (S, c2) => !S.ValidCard || valid(S.ValidCard, o, c2))) continue; o.suspected = true; (o.perm ||= []).push({ p:0, tg:0, kw:['menace', 'cantblock'] }); } },
     async Saddle(){}, async Crew(){}, async ActivateAbility(){}, async ReorderZone(){}, async ChangeX(){}, async SwitchBlock(){}, async Block(){},
     async SkipTurn(p, ctx){ for (const q of defined(p.Defined || 'You', ctx).filter(isPlayer)) q.skipTurns = (q.skipTurns || 0) + amount(p.NumTurns ?? 1, ctx); },
     async EndOfTurn(){ E.G().endTurnNow = true; }, async EndTurn(){ E.G().endTurnNow = true; },
@@ -1587,9 +1697,9 @@ function runtime(E){
     async BecomesBlocked(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) o.wasBlocked = true; },
     async Detain(p, ctx){ for (const o of targetsOr(p, ctx, 'Targeted').filter(isPerm)) (o.eot ||= []).push({ p:0, tg:0, kw:['cantattack', 'cantblock'], untilTurnOf: ctx.p.i }); },
     async VillainousChoice(p, ctx){ const names = String(p.Choices || '').split(',').map(x => x.trim()); const sa = sv(ctx.C, names[names.length - 1]) || sv(ctx.C, names[0]); for (const q of defined(p.Defined || 'Opponent', ctx).filter(isPlayer)) if (sa) await run(sa, Object.assign({}, ctx, { tgts: [], trig: Object.assign({}, ctx.trig, { player: q }) })); },
-    async Airbend(p, ctx){ for (const o of targetsOr(p, ctx, 'Targeted').filter(isPerm)) await moveTo(o, 'Hand', ctx); },
-    async Waterbend(p, ctx){ for (const o of targetsOr(p, ctx, 'Targeted').filter(isPerm)) o.tapped = true; },
-    async Firebend(p, ctx){ const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2) (s2.eot ||= []).push({ p: amount(p.Num ?? 1, ctx), tg: 0, kw: [] }); },
+    async Airbend(p, ctx){ E.event('elementalBend', { player: ctx.p }); for (const o of targetsOr(p, ctx, 'Targeted').filter(isPerm)) await moveTo(o, 'Hand', ctx); },
+    async Waterbend(p, ctx){ E.event('elementalBend', { player: ctx.p }); for (const o of targetsOr(p, ctx, 'Targeted').filter(isPerm)) o.tapped = true; },
+    async Firebend(p, ctx){ E.event('elementalBend', { player: ctx.p }); const s2 = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid); if (s2) (s2.eot ||= []).push({ p: amount(p.Num ?? 1, ctx), tg: 0, kw: [] }); },
     async ExchangePower(p, ctx){ const [a, b] = (ctx.tgts || []).filter(isPerm); if (a && b){ const pa = E.stats(a).p, pb = E.stats(b).p; (a.eot ||= []).push({ p: pb - pa, tg: 0, kw: [] }); (b.eot ||= []).push({ p: pa - pb, tg: 0, kw: [] }); } },
     async SwitchPT(p, ctx){ for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){ const st = E.stats(o); (o.eot ||= []).push({ p: st.t - st.p, tg: st.p - st.t, kw: [] }); } },
     async RollDice(p, ctx){
@@ -1618,6 +1728,7 @@ function runtime(E){
       for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)){
         const base = o.name.split('§')[0], C = E.def(base).forge;
         if (!C || C.faces.length < 2 || /Unspecialize|Specialize/.test(p.Mode || '')) continue;
+        if (staticOn('CantTransform', (S, c2) => !S.ValidCard || valid(S.ValidCard, o, c2))){ E.log(`${E.def(o.name).name} can't transform`, ctx.p.i); continue; }
         if (o.name.includes('§')) o.name = base; else o.name = base + '§1';
         E.log(`${(C.faces[0]?.name || E.def(base).name)} transforms into ${E.def(o.name).name}`, ctx.p.i);
         E.event('transformed', { card: o });
@@ -1678,7 +1789,9 @@ function runtime(E){
     for (const eff of G.effects || []) for (const R of eff.repls || []) out.push({ R, C: eff.C, eff, ctx: { C: eff.C, src: eff.src, p: P(eff.ctrl), remembered: eff.remembered || [], chosen: eff.chosen || {} } });
     return out;
   }
-  const asPlayerExpr = v => String(v).replace(/^You$/, 'Player.You').replace(/^Opponent$/, 'Player.Opponent').replace(/^Player$/, 'Player');
+  // active replacement effects of one event, for the engine to apply itself
+  function replList(ev){ return replHolders().filter(h => h.R.Event === ev && (!h.R.ActiveZones || /Battlefield|Command/.test(h.R.ActiveZones) || h.eff) && condOK(h.R, h.ctx)); }
+  const asPlayerExpr = v => String(v).replace(/^You$/, 'Player.You').replace(/^You\./, 'Player.You+').replace(/^Opponent$/, 'Player.Opponent').replace(/^Opponent\./, 'Player.Opponent+').replace(/^Player$/, 'Player');
   function vmatch(expr, o, ctx){ if (!expr) return true; if (isPlayer(o)) return valid(asPlayerExpr(expr).split(',').map(x => /^(You|Opponent)$/.test(x) ? asPlayerExpr(x) : x).join(','), o, ctx); return valid(expr, o, ctx); }
   function staticOn(mode, test){
     for (const q of E.G().players) for (const m of q.bf){ const C = E.def(m.name).forge; if (!C) continue; for (const S of C.S){ if (!String(S.Mode).split(',').includes(mode)) continue; const ctx = { C, src: m, srcPerm: m, p: q, remembered: [] }; if (!condOK(S, ctx)) continue; if (test(S, ctx)) return true; } }
@@ -1734,6 +1847,14 @@ function runtime(E){
         case 'ReplaceToken': if ((w.p.Type || 'Amount') === 'Amount') data.n = w.p.Amount ? amount(w.p.Amount, Object.assign(c2, { repl: { amount: data.n } })) : data.n * 2; else if (w.p.TokenScript) data.scripts = w.p.TokenScript.split(',').map(x => x.trim()); break;
         case 'ReplaceDamage': data.amount = Math.max(0, data.amount - amount(w.p.Amount ?? 'All', c2)); if (/^All$/.test(w.p.Amount || '')) data.amount = 0; if (data.amount <= 0) data.cancel = true; break;
         case 'ReplaceMana': data.mult = (data.mult || 1) * (parseInt(w.p.ReplaceAmount) || 2); break;
+        case 'ReplaceSplitDamage': {   // en-Kor, Carom: the next 1 damage is dealt to another creature instead
+          const to = defined(w.p.DamageTarget || R.DamageTarget || 'Remembered', c2).find(o => isPerm(o) || isPlayer(o));
+          const k = Math.min(data.amount, amount(w.p.VarName ? w.p.VarValue : (w.p.Amount ?? 1), c2) || 1);
+          data.amount -= k; if (data.amount <= 0){ data.amount = 0; data.cancel = true; }
+          if (h.eff) h.eff.repls = h.eff.repls.filter(x => x !== R);
+          if (to && to !== data.target){ const src = data.source; Promise.resolve().then(() => { if (isPlayer(to)) E.damagePlayer(to, k, src || {}); else if (E.findPerm(to.uid)) E.hurt(to, k, src || {}); E.checkState(); }); E.log(`${k} damage is redirected to ${isPlayer(to) ? to.name : E.def(to.name).name}`, ctx.p.i); }
+          break;
+        }
         case 'Regeneration': case 'Regenerate': data.cancel = true; if (data.card) data.card.tapped = true; break;
         case 'ChangeZone': if (ev === 'Moved' || ev === 'Destroy'){ data.redirect = w.p.Destination; if (/Library/.test(w.p.Destination || '')) data.libPos = w.p.LibraryPosition; } else { data.cancel = true; E.queueSA(w, c2); } break;
         default:
@@ -1842,7 +1963,6 @@ function runtime(E){
       case 'CounterAddedAll': return ev.type === 'counter' && (!T.ValidObject || valid(T.ValidObject, ev.card, ctx));
       case 'Vote': return ev.type === 'vote';
       case 'Crewed': case 'BecomesCrewed': return ev.type === 'crew' && (!T.ValidVehicle || valid(T.ValidVehicle, ev.card, ctx)) && (!T.ValidCrew || true);
-      case 'ExcessDamage': return false;
       case 'Exerted': return ev.type === 'exert' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'TurnFaceUp': return ev.type === 'faceup' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'Mutates': return ev.type === 'mutate' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
@@ -1878,7 +1998,10 @@ function runtime(E){
       case 'Devoured': return ev.type === 'devour';
       case 'Stationed': return ev.type === 'station' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'CaseSolved': return ev.type === 'caseSolved';
-      case 'AbilityTriggered': return false;
+      case 'AbilityTriggered': return ev.type === 'abilityTriggered' && (!T.ValidMode || T.ValidMode.split(',').includes(ev.mode)) && (!T.ValidSource || (ev.host && valid(T.ValidSource, ev.host, ctx)));
+      case 'FacesDilemma': return ev.type === 'dilemma' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'DamagePreventedOnce': case 'DamagePrevented': return ev.type === 'prevented' && (!T.ValidTarget || vmatch(T.ValidTarget, ev.target, ctx));
+      case 'Adapt': return ev.type === 'adapt' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'Evolved': return ev.type === 'evolve' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'BecomeRenowned': return ev.type === 'renown' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'CollectEvidence': return ev.type === 'evidence' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
@@ -1903,8 +2026,10 @@ function runtime(E){
       case 'MilledOnce': case 'Milled': return ev.type === 'mill' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
       case 'AbilityResolves': return ev.type === 'ability' && (!T.ValidSource || valid(T.ValidSource, ev.card, ctx));
       case 'CounterRemovedOnce': return ev.type === 'counterRemoved' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
-      case 'TapAll': case 'VisitAttraction': case 'BecomesPlotted': case 'ElementalBend': return false;
-      case 'TapsForMana': case 'Always': return false;
+      case 'TapAll': return ev.type === 'tapAll' && (ev.cards || []).some(o => !T.ValidCards || valid(T.ValidCards, o, ctx));
+      case 'ElementalBend': return ev.type === 'elementalBend' && (!T.ValidPlayer || vmatch(T.ValidPlayer, ev.player, ctx));
+      case 'Always': return false;
+      case 'TapsForMana': return ev.type === 'tapsForMana' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx)) && (!T.Activator || vmatch(T.Activator, ev.player, ctx));
       case 'LandPlayed': return ev.type === 'zone' && ev.to === 'Battlefield' && ev.played && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'Discarded': return ev.type === 'discard' && (!T.ValidCard || valid(T.ValidCard, ev.card, ctx));
       case 'DamageDealtOnce': return ev.type === 'damage' && (!T.ValidSource || valid(T.ValidSource, ev.source, ctx));
@@ -1976,7 +2101,33 @@ function runtime(E){
       if (trigMatches(T, ev, { zone:null }, ctx)){ out.push({ T, C: dl.C, ctx }); dl.done = true; }
     }
     for (const o of out) if (o.ctx) o.ctx.trig = trigInfo(ev);
-    return out;
+    const res = triggerMods(out, ev);
+    if (ev.type !== 'abilityTriggered' && res.some(o => o.T && o.T.Mode !== 'AbilityTriggered')){
+      const watch = E.G().players.some(q => q.bf.some(m => (E.def(m.name).forge?.T || []).some(T => T.Mode === 'AbilityTriggered')));
+      if (watch) for (const o of res.slice()) if (o.T && o.T.Mode !== 'AbilityTriggered') res.push(...collect({ type: 'abilityTriggered', mode: o.T.Mode, host: o.ctx?.srcPerm || o.ctx?.src, player: o.ctx?.p }));
+    }
+    return res;
+  }
+  // Torpor Orb-style "doesn't cause abilities to trigger" and Panharmonicon-style "triggers an additional time"
+  function triggerMods(out, ev){
+    const dis = staticsOf('DisableTriggers').filter(([S]) => !S.ValidTrigger), ph = staticsOf('Panharmonicon');
+    if (!dis.length && !ph.length) return out;
+    const res = [], cause = ev.card || ev.source || null, target = ev.target || ev.victim || ev.to_card || null;
+    const zoneOK = S => (!S.Destination || (ev.to && S.Destination.split(',').includes(ev.to))) && (!S.Origin || (ev.from && S.Origin.split(',').includes(ev.from)));
+    for (const o of out){
+      if (!o.T || !o.ctx){ res.push(o); continue; }
+      const host = o.ctx.srcPerm || o.ctx.src;
+      const hits = (S, c2) => (!S.ValidMode || S.ValidMode.split(',').includes(o.T.Mode))
+        && (!S.ValidCause || (cause && !isPlayer(cause) && valid(S.ValidCause, cause, c2)) || (ev.attackers || []).some(a => valid(S.ValidCause, a, c2)))
+        && zoneOK(S)
+        && (!S.ValidCard || (!!host && valid(S.ValidCard.replace('+inZoneBattlefield', ''), host, c2)))
+        && (!S.ValidTarget || (!!target && !isPlayer(target) && valid(S.ValidTarget, target, c2)));
+      if (dis.some(([S, c2]) => hits(S, c2))) continue;
+      const n = 1 + ph.filter(([S, c2]) => hits(S, c2)).length;
+      res.push(o);
+      for (let i = 1; i < n; i++) res.push(Object.assign({}, o, { ctx: Object.assign({}, o.ctx, { remembered: [...(o.ctx.remembered || [])], chosen: Object.assign({}, o.ctx.chosen || {}) }) }));
+    }
+    return res;
   }
   async function fire(item){
     if (item.special === 'annihilator'){ const q = item.def; if (!q) return; for (let i = 0; i < item.n; i++){ const pool = q.bf.slice().sort((a, b) => E.threat(a) - E.threat(b)); const o = E.ai(q) ? pool[0] : (await E.askTarget(q, pool, [], `Annihilator: sacrifice a permanent (${i + 1}/${item.n})`))?.perm || pool[0]; if (o) E.toGrave(o, 'is sacrificed'); } return; }
@@ -2078,7 +2229,7 @@ function runtime(E){
     return true;
   }
 
-  return { run, collect, fire, defined, valid, amount, applyStatics, costReduction, blockAllowed, harmful, chooseTargets, API, makeTokens, replace, manaBonus, alwaysTriggers, staticOn, protectedFrom, protections, condOK };
+  return { run, collect, fire, defined, valid, amount, applyStatics, costReduction, blockAllowed, harmful, chooseTargets, API, makeTokens, replace, manaBonus, alwaysTriggers, staticOn, staticsOf, selfStatics, phaseIs, cantTarget, replList, vmatch, protectedFrom, protections, condOK };
 }
 
 const Forge = { load, get, parse, parseSA, parseParams, analyze, runtime, token, keyOf, fnv, sv, abilityFeatures, CARD_TYPES, SUPERTYPES };
