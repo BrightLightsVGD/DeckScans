@@ -153,6 +153,7 @@ section.view.on{display:block}
 
   <div class="card">
     <label class="toggle"><input type="checkbox" id="autoAdd"> <span><b>Auto-add</b> <span class="dim small">— skips the confirm screen, but only when it's sure of both the card and the version. Auto-added cards are counted as non-foil.</span></span></label>
+    <label class="toggle"><input type="checkbox" id="bulk"> <span><b>Bulk scan</b> <span class="dim small">— keep feeding cards: each one is added as soon as it's read, no confirm screen. Unsure reads go to a "check these" list. Move each card out of view before the next.</span></span></label>
     <label class="toggle"><input type="checkbox" id="beep" checked> <span>Beep when a card is read</span></label>
     <div style="margin-top:8px" class="search-wrap">
       <input type="search" id="scanSearch" placeholder="Type a card name instead…" autocomplete="off">
@@ -160,6 +161,10 @@ section.view.on{display:block}
     </div>
   </div>
 
+  <div class="card hide" id="bulkCard">
+    <h2 id="bulkHead">Bulk scan</h2>
+    <ul id="bulkCheck"></ul>
+  </div>
   <div class="card">
     <h2>This session</h2>
     <ul id="recent"><li class="dim small">No cards added yet.</li></ul>
@@ -175,6 +180,17 @@ section.view.on{display:block}
 .sugg button:first-child{border-top:0}
 .list{display:flex;flex-direction:column}
 .crow{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.collSum{margin:0 2px 10px;font-size:13px;color:var(--dim)} .collSum b{color:var(--ink);font-weight:700}
+.collTools .chips{margin-top:6px}
+#collLook{display:flex;gap:4px} #collLook .chip{min-height:34px;margin:0}
+.cgHead{font:600 12px Inter;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;padding:12px 0 4px;border-top:1px solid var(--line)}
+.cgHead:first-child{border-top:0;padding-top:0}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:4px 0}
+.cgrid .gc{position:relative;border:0;padding:0;background:none;min-height:0;border-radius:6px}
+.cgrid .gc img,.cgrid .gc .ph{width:100%;aspect-ratio:63/88;border-radius:5%;object-fit:cover;display:block;background:var(--panel2)}
+.cgrid .gc .ph{display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;padding:4px;color:var(--ink)}
+.cgrid .gc .q{position:absolute;right:4px;bottom:4px;background:#000c;color:#fff;font:700 12px Inter;padding:1px 6px;border-radius:8px}
+.cgrid .gc.illegal img{outline:3px solid #ff4d4d}
 .crow:first-child{border-top:0}
 .crow img,.crow .ph{width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none;background:var(--panel2)}
 .crow .t{flex:1;cursor:pointer}
@@ -195,34 +211,38 @@ section.view.on{display:block}
 .chip.on{background:var(--accent);color:#1a1406;border-color:var(--accent)}
 </style>
 <section class="view" id="v-coll">
-  <div class="row" style="margin-bottom:12px">
+  <div class="row" style="margin-bottom:6px">
     <select id="collView" class="grow" aria-label="Which cards to show"></select>
     <button class="sm" id="binderBtn">New binder</button>
+    <button class="sm" id="collMenu" aria-label="More">⋯</button>
   </div>
-  <div class="stats">
-    <div class="stat"><b id="cTotal">0</b><span>cards</span></div>
-    <div class="stat"><b id="cUnique">0</b><span>unique</span></div>
-    <div class="stat"><b id="cDecks">0</b><span id="cDecksL">decks</span></div>
-  </div>
-  <div class="card">
+  <p class="collSum"><b id="cTotal">0</b> cards · <b id="cUnique">0</b> unique · <b id="cDecks">0</b> <span id="cDecksL">decks</span></p>
+  <div class="card collTools">
     <div class="search-wrap">
       <input type="search" id="collAdd" placeholder="Add a card by name…" autocomplete="off">
       <div class="sugg" id="collSugg"></div>
     </div>
-    <input type="search" id="collFilter" placeholder="Filter your collection…" style="margin-top:8px">
-    <div class="chips" id="collColors"></div>
+    <div class="row" style="margin-top:8px">
+      <input type="search" id="collFilter" placeholder="Search your cards…" class="grow">
+      <button class="sm" id="collFiltBtn" aria-label="Filters">Filters</button>
+    </div>
+    <div id="collFilters" class="hide">
+      <div class="chips" id="collColors"></div>
+      <div class="chips" id="collTypes"></div>
+    </div>
     <div class="row" style="margin-top:8px">
       <select id="collSort" class="grow">
         <option value="name">Sort: name</option>
         <option value="cmc">Sort: mana value</option>
         <option value="qty">Sort: quantity</option>
-        <option value="type">Sort: type</option>
+        <option value="type">Sort: type (grouped)</option>
+        <option value="color">Sort: color (grouped)</option>
       </select>
-      <button class="sm" id="collAI">Ask an AI</button><button class="sm" id="collMore">Export / backup</button>
+      <div id="collLook"><button class="chip" data-look="list">List</button><button class="chip" data-look="grid">Grid</button></div>
     </div>
-    <button id="landArt" style="width:100%;margin-top:8px">Basic land art — pick the ones you own</button>
+    <div class="hide"><button id="collAI"></button><button id="collMore"></button><button id="landArt"></button></div>
   </div>
-  <div class="card"><div class="list" id="collList"></div></div>
+  <div class="card"><div class="list" id="collList"></div><div id="collMoreRows"></div></div>
 </section>
 
 <!-- ===================== DECKS ===================== -->
@@ -328,6 +348,7 @@ section.view.on{display:block}
 <style>
 #sheetBg{position:fixed;inset:0;z-index:30;background:rgba(5,4,10,.65);display:none}
 #sheetBg.on{display:block}
+#sheet[data-lock] #sheetX{display:none}
 #sheet{position:fixed;left:0;right:0;bottom:0;z-index:31;max-height:88vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:16px 16px calc(var(--safe-b) + 18px);transform:translateY(105%);visibility:hidden;transition:transform .22s ease,visibility 0s .22s;max-width:820px;margin:0 auto}
 #sheet.on{transform:none;visibility:visible;transition:transform .22s ease}
 #sheetX{position:sticky;top:-4px;float:right;z-index:2;width:40px;min-height:40px;padding:0;border-radius:20px;margin:-8px -4px 0 8px;background:var(--panel2)}
@@ -697,10 +718,11 @@ function renderTarget(){
     + og('Decks', S.decks.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`))
     + og('Check off a deck checklist', S.decks.map(d => `<option value="chk:${esc(d.id)}">Checklist: ${esc(d.name)}</option>`));
   sel.value = S.target;
-  $('autoAdd').checked = !!S.autoAdd; $('beep').checked = S.beep !== false;
+  $('autoAdd').checked = !!S.autoAdd; $('bulk').checked = !!S.bulk; drawBulk(); $('beep').checked = S.beep !== false;
 }
 $('target').onchange = e => { S.target = e.target.value; save(); };
 $('autoAdd').onchange = e => { S.autoAdd = e.target.checked; save(); };
+$('bulk').onchange = e => { S.bulk = e.target.checked; save(); drawBulk(); };
 $('beep').onchange = e => { S.beep = e.target.checked; save(); };
 
 // Reader 1: card names (one line of letters)
@@ -941,16 +963,21 @@ function handleRead({ text, matches }, grab){
   const top = matches[0];
   const ok = top && top.score >= .7 && lengthOK(top.read || text, top.name);
   if (!ok){
+    // the card counts as gone only after a moment with nothing readable (a flicker isn't a new card)
+    BULK.missSince ||= Date.now(); if (Date.now() - BULK.missSince > 700) BULK.gap = true;
     $('nameBox').classList.remove('hit');
     setStatus(text ? `Reading… "${text}"` : 'Looking for a card name…');
     lastRead = { name:null, n:0 };
     return;
   }
+  BULK.missSince = 0;
+  if (top.name !== lastAdded.name) BULK.gap = true;
   if (top.name === lastRead.name) lastRead.n++; else lastRead = { name:top.name, n:1 };
   setStatus(`Read "${text}" → ${top.name} (${Math.round(top.score * 100)}%)`);
   // Strict: the same card must be read twice in a row
   if (lastRead.n < 2) return;
   $('nameBox').classList.add('hit');
+  if (S.bulk && !String(S.target).startsWith('chk:')){ bulkHit(top, matches, grab); return; }
   const now = Date.now();
   if (top.name === lastAdded.name && now - lastAdded.seen < 3000){ lastAdded.seen = now; return; }   // same card still in view
   lastAdded = { name:top.name, seen:now };
@@ -1072,6 +1099,44 @@ $('fUndo').onclick = () => {
   lastAdded = { name:null, seen:0 };
   $('fUndo').disabled = !history.length; renderRecent();
 };
+/* ---------- bulk scanning: add each card as it's read ---------- */
+const BULK = { added: 0, gap: true, check: [] };
+function drawBulk(){
+  const on = !!S.bulk; $('bulkCard')?.classList.toggle('hide', !on); if (!on) return;
+  $('bulkHead').textContent = `Bulk scan · ${BULK.added} added${BULK.check.length ? ` · ${BULK.check.length} to check` : ''}`;
+  $('bulkCheck').innerHTML = BULK.check.length ? BULK.check.map((c, i) => `<li><span class="grow">${esc(c.name)} <span class="small dim">read "${esc(c.read)}"</span></span><button class="sm" data-bc="${i}">Check</button><button class="sm ghost" data-bx="${i}">✕</button></li>`).join('')
+    : '<li class="dim small">Cards it isn\'t sure about will wait here for you.</li>';
+}
+$('bulkCheck').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = +(b.dataset.bc ?? b.dataset.bx), c = BULK.check[i]; if (!c) return;
+  BULK.check.splice(i, 1); drawBulk();
+  if (b.dataset.bc != null) openConfirm(c.name, { alts: c.alts });
+};
+function bulkHit(top, matches, grab){
+  const now = Date.now();
+  // the same name again only after the card left the view (so two copies in a row still count)
+  if (top.name === lastAdded.name && !BULK.gap) { lastAdded.seen = now; return; }
+  BULK.gap = false; lastAdded = { name: top.name, seen: now };
+  const alts = matches.slice(1).filter(m => m.score > .5).map(m => m.name);
+  if (top.score < .9){ BULK.check.unshift({ name: top.name, read: top.read || '', alts }); ding(); drawBulk(); toast(`Check later: ${top.name}`); return; }
+  ding();
+  const target = S.target, snap = grab();
+  addTo(target, top.name, 1, null);
+  const h = { name: top.name, target, ver: null, qty: 1 }; history.unshift(h);
+  BULK.added++; drawBulk(); renderRecent();
+  $('fName').textContent = top.name; $('fMeta').textContent = `Bulk · ${targetName(target)} · finding version…`; $('fImg').src = info(top.name).img || ''; $('fUndo').disabled = false;
+  ensureCards([top.name]).then(() => { if ($('fName').textContent === top.name && !$('fImg').src) $('fImg').src = info(top.name).img || ''; });
+  // work out the version in the background; only a sure match is recorded
+  detectVersion(top.name, snap?.frame, snap?.card).then(det => {
+    if (!['exact', 'art', 'only'].includes(det.status) || !det.cands?.[0] || String(target).startsWith('deck') || !(target === 'coll' || String(target).startsWith('bnd:'))) { if ($('fName').textContent === top.name) $('fMeta').textContent = `Bulk · ${targetName(target)} · version not set`; return; }
+    const p = det.cands[0], ver = { set: p.set, cn: p.cn, fin: p.fin.includes('nonfoil') ? 'nonfoil' : p.fin[0] };
+    if (!S.coll[top.name]) return;
+    const vs = (S.vers[top.name] ||= {}); if (sumV(vs) >= S.coll[top.name]) return;
+    vs[vkey(ver)] = (vs[vkey(ver)] || 0) + 1; h.ver = ver; save(); renderRecent();
+    if ($('fName').textContent === top.name){ $('fMeta').textContent = `Bulk · ${vlabel(ver)} · ${targetName(target)}`; $('fImg').src = p.img || $('fImg').src; }
+  }).catch(() => {});
+}
 function renderRecent(){
   $('recent').innerHTML = history.length ? history.slice(0, 30).map(h => `<li><span class="grow">${h.qty > 1 ? h.qty + '× ' : ''}${esc(h.name)}${h.ver ? ` <span class="small dim">${esc(vlabel(h.ver))}</span>` : ''}</span><span class="small dim">${esc(targetName(h.target))}</span></li>`).join('') : '<li class="dim small">No cards added yet.</li>';
 }
@@ -1168,8 +1233,21 @@ const COLORS = ['W','U','B','R','G','C'];
 let collColor = new Set();
 $('collColors').innerHTML = COLORS.map(c => `<button class="chip" data-c="${c}"><i class="pip ${c}"></i> ${({W:'White',U:'Blue',B:'Black',R:'Red',G:'Green',C:'Colorless'})[c]}</button>`).join('');
 $('collColors').onclick = e => { const b = e.target.closest('button'); if (!b) return; const c = b.dataset.c; collColor.has(c) ? collColor.delete(c) : collColor.add(c); b.classList.toggle('on'); renderColl(); };
-$('collFilter').oninput = () => renderColl();
-$('collSort').onchange = () => renderColl();
+let collFiltT = 0;
+$('collFilter').oninput = () => { clearTimeout(collFiltT); collFiltT = setTimeout(drawColl, 180); };
+$('collSort').onchange = () => { S.collSort = $('collSort').value; save(); drawColl(); };
+let collType = new Set();
+const CTYPES = ['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Land', 'Legendary'];
+$('collTypes').innerHTML = CTYPES.map(t => `<button class="chip" data-t="${t}">${t}</button>`).join('');
+$('collTypes').onclick = e => { const b = e.target.closest('button'); if (!b) return; const t = b.dataset.t; collType.has(t) ? collType.delete(t) : collType.add(t); b.classList.toggle('on'); drawColl(); };
+$('collFiltBtn').onclick = () => { $('collFilters').classList.toggle('hide'); $('collFiltBtn').classList.toggle('on', !$('collFilters').classList.contains('hide')); };
+$('collLook').onclick = e => { const b = e.target.closest('[data-look]'); if (!b) return; S.collLook = b.dataset.look; save(); drawColl(); };
+$('collMenu').onclick = () => {
+  sheet(`<h2>Collection</h2><div style="display:grid;gap:8px"><button id="cmAI">Ask an AI about my cards</button><button id="cmExp">Export / backup / add a list</button><button id="cmLand">Basic land art — pick the ones you own</button></div>`);
+  $('cmAI').onclick = () => { closeSheet(); aiSheet(); };
+  $('cmExp').onclick = () => { closeSheet(); collExportSheet(); };
+  $('cmLand').onclick = () => { closeSheet(); landArtSheet('Forest'); };
+};
 hookSearch('collAdd', 'collSugg', n => versionPicker(n, null, v => { const b = curBinder(); addTo(b ? 'bnd:' + b.id : 'coll', n, 1, v); toast(`Added ${n} (${vlabel(v)})${b ? ' to ' + b.name : ''}`); }));
 $('landArt').onclick = () => landArtSheet('Forest');
 function verTags(n, q){
@@ -1196,23 +1274,55 @@ function drawColl(){
   $('cTotal').textContent = total(src); $('cUnique').textContent = Object.keys(src).length;
   if (b){ const loose = Object.entries(S.coll).reduce((a, [n, q]) => a + q - S.binders.reduce((x, y) => x + (y.cards[n] || 0), 0), 0); $('cDecks').textContent = Math.max(0, loose); $('cDecksL').textContent = 'not in a binder'; }
   else { $('cDecks').textContent = S.decks.length; $('cDecksL').textContent = 'decks'; }
-  const f = norm($('collFilter').value), sort = $('collSort').value;
+  if (S.collSort && $('collSort').value !== S.collSort) $('collSort').value = S.collSort;
+  const f = norm($('collFilter').value), sort = $('collSort').value, look = S.collLook || 'list';
+  $('collLook').querySelectorAll('[data-look]').forEach(x => x.classList.toggle('on', x.dataset.look === look));
+  $('collFiltBtn').textContent = collColor.size || collType.size ? `Filters (${collColor.size + collType.size})` : 'Filters';
   let rows = Object.entries(src).map(([n, q]) => ({ n, q, c: info(n) }));
   if (f) rows = rows.filter(r => norm(r.n + ' ' + r.c.type).includes(f));
   if (collColor.size) rows = rows.filter(r => { const ci = r.c.ci.length ? r.c.ci : ['C']; return [...collColor].every(c => ci.includes(c)); });
+  if (collType.size) rows = rows.filter(r => [...collType].every(t => new RegExp('\\b' + t + '\\b').test(r.c.type || '')));
+  const colorKey = c => { const ci = c.ci || []; return ci.length === 0 ? 'Colorless' : ci.length > 1 ? 'Multicolor' : ({ W:'White', U:'Blue', B:'Black', R:'Red', G:'Green' })[ci[0]]; };
+  const CORDER = ['White', 'Blue', 'Black', 'Red', 'Green', 'Multicolor', 'Colorless'];
   rows.sort((a, b) => sort === 'cmc' ? a.c.cmc - b.c.cmc || a.n.localeCompare(b.n)
+    : sort === 'color' ? CORDER.indexOf(colorKey(a.c)) - CORDER.indexOf(colorKey(b.c)) || a.n.localeCompare(b.n)
     : sort === 'qty' ? b.q - a.q || a.n.localeCompare(b.n)
     : sort === 'type' ? typeOf(a.c.type).localeCompare(typeOf(b.c.type)) || a.n.localeCompare(b.n)
     : a.n.localeCompare(b.n));
-  $('collList').innerHTML = rows.length ? rows.map(r => `
+  const group = sort === 'type' ? r => typeOf(r.c.type || '') : sort === 'color' ? r => colorKey(r.c) : null;
+  const rowHtml = r => `
     <div class="crow ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}">
       ${thumb(r.c)}
-      <div class="t" data-act="open"><b>${esc(r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span>${b ? '' : verTags(r.n, r.q)}</div>
+      <div class="t" data-act="open"><b>${esc(r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span></div>
       <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>
-    </div>`).join('') : `<p class="dim">${Object.keys(src).length ? 'No cards match that filter.' : b ? 'This binder is empty. Add cards by name above, scan into it, or open a card and put it in this binder.' : 'Your collection is empty. Scan some cards or add them by name above.'}</p>`;
+    </div>`;
+  const gridHtml = r => `<button class="gc ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}" data-act="open">${r.c.img || r.c.sm ? `<img src="${esc(r.c.sm || r.c.img)}" alt="${esc(r.n)}" loading="lazy">` : `<div class="ph">${esc(r.n)}</div>`}${r.q > 1 ? `<span class="q">×${r.q}</span>` : ''}</button>`;
+  // big collections: draw a page of rows at a time, more as you scroll
+  Object.assign(COLL_PAGE, { rows, n: 0, group, html: look === 'grid' ? gridHtml : rowHtml, look });
+  $('collList').innerHTML = rows.length ? '' : `<p class="dim">${Object.keys(src).length ? 'No cards match that filter.' : b ? 'This binder is empty. Add cards by name above, scan into it, or open a card and put it in this binder.' : 'Your collection is empty. Scan some cards or add them by name above.'}</p>`;
+  $('collMoreRows').innerHTML = '';
+  if (rows.length) collMorePage();
 }
+const COLL_PAGE = { rows: [], n: 0, size: 80 };
+function collMorePage(){
+  const P0 = COLL_PAGE, list = $('collList'); if (!P0.rows.length) return;
+  const start = P0.n, end = Math.min(P0.rows.length, start + P0.size);
+  const counts = {}; if (P0.group) for (const x of P0.rows){ const g = P0.group(x); counts[g] = (counts[g] || 0) + 1; }
+  let html = '', lastG = start && P0.group ? P0.group(P0.rows[start - 1]) : undefined, buf = '';
+  for (const r of P0.rows.slice(start, end)){
+    const g = P0.group ? P0.group(r) : null;
+    if (P0.group && g !== lastG){ if (buf) html += `<div class="cgrid">${buf}</div>`; buf = ''; html += `<div class="cgHead">${esc(g)} · ${counts[g]}</div>`; lastG = g; }
+    if (P0.look === 'grid') buf += P0.html(r); else html += P0.html(r);
+  }
+  if (buf) html += `<div class="cgrid">${buf}</div>`;
+  list.insertAdjacentHTML('beforeend', html);
+  P0.n = end;
+  $('collMoreRows').innerHTML = end < P0.rows.length ? `<p class="small dim" style="text-align:center;margin:10px 0">Showing ${end} of ${P0.rows.length}…</p>` : '';
+}
+// load the next page when the end of the list comes into view
+new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && view === 'coll' && COLL_PAGE.n < COLL_PAGE.rows.length) collMorePage(); }, { rootMargin: '600px' }).observe($('collMoreRows'));
 $('collList').onclick = e => {
-  const row = e.target.closest('.crow'), act = e.target.closest('[data-act]')?.dataset.act; if (!row || !act) return;
+  const row = e.target.closest('.crow,.gc'), act = e.target.closest('[data-act]')?.dataset.act; if (!row || !act) return;
   const n = row.dataset.n, b = curBinder();
   if (b){
     // in a binder: + puts another copy you own in (or adds a new copy), − takes it out of the binder only
@@ -1540,9 +1650,11 @@ $('dMenu').onclick = () => deckMenu(deckById(openDeckId));
    SHEETS (popups)
    ===================================================================== */
 function sheet(html){ $('sheetBody').onclick = null; $('sheetBody').innerHTML = html; $('sheetBg').classList.add('on'); $('sheet').classList.add('on'); $('sheet').scrollTop = 0; }
-function closeSheet(){ $('sheetBg').classList.remove('on'); $('sheet').classList.remove('on'); }
-$('sheetBg').onclick = closeSheet;
-$('sheetX').onclick = closeSheet;
+function closeSheet(){ delete $('sheet').dataset.lock; $('sheetBg').classList.remove('on'); $('sheet').classList.remove('on'); }
+// a choice the game is waiting for: it stays open until answered
+function lockSheet(html){ sheet(html); $('sheet').dataset.lock = '1'; }
+$('sheetBg').onclick = () => { if ($('sheet').dataset.lock){ toast('Make a choice to continue'); return; } closeSheet(); };
+$('sheetX').onclick = () => { if (!$('sheet').dataset.lock) closeSheet(); };
 
 function promptSheet(title, label, value, cb, okText = 'Save'){
   sheet(`<h2>${esc(title)}</h2><label class="small dim" for="pIn">${esc(label)}</label><input type="text" id="pIn" value="${esc(value)}" style="margin:6px 0 12px">
@@ -1955,7 +2067,7 @@ async function loadVersionArt(names){
   for (const n of need.slice(0, 120)) await printings(n);
 }
 window.DS = { isIllegal, companionIssues, artFor, loadVersionArt, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
-  ensureCards, go, view: () => view, sheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
+  ensureCards, go, view: () => view, sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }
 </script>

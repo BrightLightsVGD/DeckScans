@@ -742,7 +742,7 @@ function runtime(E){
       if (ctx.stackSpell) return [ctx.stackSpell];
       const pool = (E.G().stack || []).filter(c => c !== ctx.src && valid(p.ValidTgts || 'Card', c, ctx));
       if (!pool.length) return [];
-      if (E.ai(ctx.p)) return [pool[pool.length - 1]];
+      if (E.ai(ctx.p) || pool.length === 1) return [pool[pool.length - 1]];
       const c = await E.askCard(ctx.p, pool, `${E.def(ctx.src.name).name}: choose a spell`, true);
       return c ? [c] : [];
     }
@@ -1059,7 +1059,11 @@ function runtime(E){
     async TapAll(p, ctx){ for (const o of E.allPerms().filter(o => valid(p.ValidCards, o, ctx))) o.tapped = true; },
     async UntapAll(p, ctx){ for (const o of E.allPerms().filter(o => valid(p.ValidCards, o, ctx))) o.tapped = false; },
     async Mana(p, ctx){ ctx.p.floating = (ctx.p.floating || 0) + amount(p.Amount ?? 1, ctx); },
-    async Counter(p, ctx){ ctx.countered = true; },
+    async Counter(p, ctx){
+      ctx.countered = true;
+      // countering a spell on the stack: it's removed when its own resolution checks
+      for (const t of ctx.tgts || []) if (!isPlayer(t) && !isPerm(t) && (E.G().stack || []).includes(t)){ t.countered = true; E.log(`🛑 ${E.def(t.name).name} is countered`, ctx.p.i); E.event('countered', { card: t, player: E.G().players[t.caster ?? 0] }); }
+    },
     async Scry(p, ctx){
       const q = ctx.p, n = Math.min(amount(p.ScryNum ?? p.Amount ?? 1, ctx), q.lib.length); if (!n) return;
       const top = q.lib.splice(0, n);

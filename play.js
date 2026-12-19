@@ -1466,7 +1466,9 @@ async function cast(p, card, fromCz, free = false){
   const gone = () => G.players.some(q => [q.hand, q.gy, q.ex, q.lib, q.cz].some(z => z.includes(card)));
   if (gone()){ G.stack = G.stack.filter(c => c !== card); log(`${d.name} left the stack`, p.i); return true; }
   // others may counter it
-  if (await offerCounter(p, card)){ G.stack = G.stack.filter(c => c !== card); if (fromCz) p.cz.push(card); else if (card.after === 'exile'){ delete card.after; p.ex.push(card); } else if (!d.token){ delete card.after; toGy(p, card); } await runTriggers(); return true; }
+  const wasCountered = await offerCounter(p, card) || card.countered;
+  if (!wasCountered && gone()){ G.stack = G.stack.filter(c => c !== card); log(`${d.name} left the stack`, p.i); return true; }
+  if (wasCountered){ delete card.countered; G.stack = G.stack.filter(c => c !== card); if (fromCz) p.cz.push(card); else if (card.after === 'exile'){ delete card.after; p.ex.push(card); } else if (!d.token){ delete card.after; toGy(p, card); } await runTriggers(); return true; }
   G.stack = G.stack.filter(c => c !== card);
   if (!d.forge && (!d.permanent || d.rules.unknown.some(l => /^(when(ever)? ~ enters|as ~ enters|~ enters|when you cast)/i.test(l)))) await askUnknown(p, d, 'cast');
   if (d.forge && !d.permanent && d.rules.unknown.length) await askUnknown(p, d, 'cast');
@@ -1534,7 +1536,22 @@ async function offerCounter(caster, card){
   if (d.forge && d.forge.R.some(R => R.Event === 'Counter' && /Card\.Self|^Self$/.test(R.ValidCard || '') && R.Layer === 'CantHappen')) return false;
   if (FR && FR.replace('Counter', { card }).cancel) return false;
   const sum = spellEffects(d);
-  for (const q of opps(caster)){
+  const order = []; for (let k = 1; k <= G.players.length; k++){ const q = G.players[(caster.i + k) % G.players.length]; if (q !== caster && !q.lost) order.push(q); }
+  for (const q of order){
+    if (card.countered || G.over) return !!card.countered;
+    // you: a real chance to respond with any instant, flash spell or ability
+    if (!ai(q) && !G.autopilot){
+      if (!canRespond(q)) continue;
+      UI.prompt = `${caster.name} is casting ${d.name} — respond with an instant or ability, or Pass.`;
+      UI.respondTo = card;
+      await asSelf(q, () => waitFor('instant'));
+      UI.respondTo = null;
+      if (card.countered) return true;
+      continue;
+    }
+    // bots: counter big threats, or answer with instant-speed plays
+    await botRespond(q, caster, card);
+    if (card.countered) return true;
     const counters = q.hand.filter(c => counterFor(c, card, q) && canCast(q, c, false));
     if (!counters.length) continue;
     let use = null;
@@ -2045,7 +2062,7 @@ function askTextChange(p, m, from, to){
   return new Promise(res => {
     const cur = def(m.name), preview = (a, b) => (cur.text || '').replace(wordRe(a), x => x[0] === x[0].toLowerCase() ? b.toLowerCase() : b);
     const opt = (list, sel) => list.map(w => `<option ${w === sel ? 'selected' : ''}>${esc(w)}</option>`).join('');
-    DS.sheet(`<h2>Change the text of ${esc(cur.name)}</h2>
+    DS.lockSheet(`<h2>Change the text of ${esc(cur.name)}</h2>
       <div class="row" style="gap:8px;align-items:center;margin:8px 0">${from.length > 1 ? `<select id="tcFrom" class="grow">${opt(from)}</select>` : `<b>${esc(from[0])}</b>`}<span>→</span><select id="tcTo" class="grow"></select></div>
       <p class="small dim" style="margin:6px 0 2px">New text</p><div class="oracle" id="tcPrev"></div>
       <button class="pri" id="tcGo" style="width:100%;margin-top:10px">Change it</button>`);
@@ -3455,6 +3472,7 @@ body.rotPlay .tbl{padding:4px 8px}
 @keyframes spotIn{from{opacity:0;transform:translate(-50%,-50%) scale(.9)}to{opacity:1;transform:translate(-50%,-50%)}}
 .pc.tgt{outline:3px solid #ff5d5d;border-radius:8px}
 svg.arrows{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:27;overflow:visible}
+.tbStack{display:flex;gap:2px}.tbStack .pc,.tbStack .pc img,.tbStack .pc .nm{width:22px}
 .rotHint{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .rotHint p{margin:0;flex:1 1 100%;font-size:13px}
 `;
@@ -3702,6 +3720,7 @@ function drawGame(){
     <div class="logline" id="plLog">${esc(G.log.slice(-1)[0]?.msg || '')}</div>
     ${DS.S().tableView !== false && DS.S().tableRotate == null ? `<div class="zone rotHint"><p>👀 Turn your phone sideways to see the whole table — everyone's cards at once.</p><button class="pri grow" id="rhRot">Rotate it for me</button><button class="ghost grow" id="rhKeep">Keep this view</button></div>` : `<div style="text-align:right;margin:-4px 0 6px"><button class="ghost" id="rhTable" style="min-height:28px;padding:2px 10px;font-size:12px">🗺 Full table</button></div>`}
     ${UI.prompt ? `<div class="zone" style="border-color:var(--accent)"><b>${esc(UI.prompt)}</b></div>` : ''}
+    ${(G.stack || []).length ? `<div class="zone"><h4>On the stack (top resolves first)</h4><div class="cards">${G.stack.slice().reverse().map(c => `<span class="pc" title="${esc(P(c.caster ?? 0).name)}">${cardImg(c.name)}<span class="badge">${esc(P(c.caster ?? 0).name.slice(0, 6))}</span></span>`).join('')}</div></div>` : ''}
     ${blkMode ? `<div class="zone" style="border-color:var(--bad)"><h4>Attacking you — tap an attacker, then tap your blocker</h4><div class="cards">${blkMode.attackers.map(a => permHtml(a, (blkMode.pick === a.uid ? 'on ' : '') + 'atk')).join('')}</div></div>` : ''}
     <div class="zone" data-p="${me.i}"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.viewAs != null ? `${me.name} — you're playing their turn` : G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null) ? `<button class="sm ghost" id="plAdv">From exile (${me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null).length})</button>` : ''}${G.plane ? `<button class="sm ghost" id="plPlane">🌐 ${esc(nm(G.plane.name))}</button>` : ''}${(G.schemes || []).length || G.archenemy != null ? `<button class="sm ghost" id="plSch">😈 ${(G.schemes || []).length}</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
     ${me.companion ? `<div class="zone"><h4>Companion</h4><div class="row" style="align-items:center;gap:10px"><span class="pc" data-compview="1">${cardImg(me.companion.name)}</span><button class="pri grow" id="plComp" ${myMain() && canFetchCompanion(me) ? '' : 'disabled'}>Pay {3}: put ${esc(nm(me.companion.name))} into your hand</button></div></div>` : ''}
@@ -3812,7 +3831,7 @@ function drawTable(){
     <div class="tb-opps">${others.map(q => `<div class="seat ${q.i === G.active ? 'act' : ''} ${q.lost ? 'dead' : ''} ${atkSet && UI.mode.to === q.i ? 'sel' : ''} ${isTgt('P' + q.i) ? 'tgt' : ''}" data-p="${q.i}">
         <div class="sh"><b>${esc(q.name)}</b><span class="lf">${q.lost ? '💀' : q.life}</span><span>✋${q.hand.length} · 📚${q.lib.length} · 🪦${q.gy.length}${q.poison ? ' · ☠' + q.poison : ''}${cmdOn(q) ? ' · ⚔' + cmdOn(q) : ''}${G.monarch === q.i ? ' · 👑' : ''}</span></div>
         <div class="sb">${miniPerms(q.bf, false)}${q.cz.length ? `<span class="sep"></span>${q.cz.map(c => `<span class="pc" title="In command zone">${cardImg(c.name)}<span class="badge">CZ</span></span>`).join('')}` : ''}</div></div>`).join('')}</div>
-    <div class="tb-mid"><span>T${G.turn} · <b>${esc(act.name)}</b> · ${phaseName}${G.over ? ' · <b>Game over</b>' : ''}</span><div class="logline" id="plLog">${esc(UI.prompt || G.log.slice(-1)[0]?.msg || '')}</div><button id="tbSpeed">${speedName()}</button><button id="plTools">🎲</button><button id="tbPhone">📱</button></div>
+    <div class="tb-mid"><span>T${G.turn} · <b>${esc(act.name)}</b> · ${phaseName}${G.over ? ' · <b>Game over</b>' : ''}</span>${(G.stack || []).length ? `<span class="tbStack">${G.stack.slice().reverse().map(c => `<span class="pc" title="${esc(P(c.caster ?? 0).name)}">${cardImg(c.name)}</span>`).join('')}</span>` : ''}<div class="logline" id="plLog" ${UI.prompt ? 'style="border-color:var(--accent);color:var(--ink)"' : ''}>${esc(UI.prompt || G.log.slice(-1)[0]?.msg || '')}</div><button id="tbSpeed">${speedName()}</button><button id="plTools">🎲</button><button id="tbPhone">📱</button></div>
     <div class="tb-me"><div class="tb-board" id="plCre">${blkMode ? `<span class="small" style="width:100%;color:var(--bad)">Blocking: tap an attacker, then your blocker</span>${blkMode.attackers.map(a => permHtml(a, (blkMode.pick === a.uid ? 'on ' : '') + 'atk')).join('')}<span class="sep"></span>` : ''}${myBoard || '<span class="small dim">Nothing on the battlefield yet</span>'}</div>
       <div class="tb-side"><div class="mebox ${G.active === me.i ? 'act' : ''} ${isTgt('P' + me.i) ? 'tgt' : ''}" data-p="${me.i}"><span class="lf">${me.life}</span>${esc(G.viewAs != null ? me.name : 'You')}<br>📚${me.lib.length} · <button class="ghost" id="plGy" style="min-height:0;padding:0 4px;font-size:11px">🪦${me.gy.length}</button>${me.poison ? ' · ☠' + me.poison : ''} · mana ${poolSize(me)}</div>
         ${me.companion ? `<button id="plComp" ${myMain() && canFetchCompanion(me) ? '' : 'disabled'} style="font-size:11px">Companion {3}</button>` : ''}
@@ -3883,6 +3902,25 @@ function waitFor(type, setupFn){
 async function humanPhase(p, phase){
   await waitFor('main');
 }
+// can this player do anything at instant speed right now?
+function canRespond(q){
+  if (q.hand.some(c => !def(c.name).land && flashOK(q, c) && (canCast(q, c, false) || castOptions(q, c).length))) return true;
+  for (const m of q.bf){ const d = def(m.name); if (d.land) continue; for (const a of d.rules.acts || []){ if (a.sorcery || a.sa?.p?.SorcerySpeed === 'True' || a.loyalty) continue; if (a.cost?.tap && (m.tapped || !notSick(m, true))) continue; if (actRestricted(q, m, a)) continue; const g = (a.cost?.mana || 0) + (a.cost?.colors?.length || 0); if (g <= poolSize(q)) return true; } }
+  return false;
+}
+// a bot answering a spell: protect its creatures from removal, or punish a big threat with its own instants
+async function botRespond(q, caster, card){
+  const d = def(card.name), sum = spellEffects(d);
+  const hostile = sum.some(e => ['destroy', 'exile', 'bounce', 'damage', 'dmg'].includes(e.t)) && caster !== q;
+  if (!hostile) return;
+  for (const c of q.hand.slice()){
+    const cd = def(c.name); if (!flashOK(q, c) || cd.land || !canCast(q, c, false)) continue;
+    const eff = spellEffects(cd);
+    // protection tricks (hexproof / indestructible / blink) when a sweeper or removal comes at it
+    const protects = eff.some(e => e.t === 'grant' && /hexproof|indestructible|protection/.test(String(e.kw || e.what || ''))) || /hexproof|indestructible|protection from/i.test(cd.text || '');
+    if (protects && q.bf.some(m => isCreature(m) && threat(m) > 8)){ await cast(q, c, false); return; }
+  }
+}
 async function humanInstantWindow(q, active){
   const has = q.hand.some(c => flashOK(q, c) && !def(c.name).land && (canCast(q, c, false) || castOptions(q, c).length));
   if (!has) return;
@@ -3911,7 +3949,7 @@ async function askBlocks(q, attackers){
 }
 async function askMulligan(p){
   return new Promise(res => {
-    DS.sheet(`<h2>Your opening hand</h2><div class="cards">${p.hand.map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('')}</div>
+    DS.lockSheet(`<h2>Your opening hand</h2><div class="cards">${p.hand.map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('')}</div>
       <p class="small dim">${p.hand.filter(c => def(c.name).land).length} lands. ${!p.mull ? 'Your first mulligan is free in Commander.' : p.mull === 1 ? 'This hand came from your free mulligan — keep it and nothing goes to the bottom. Mulligan again and you\'ll put 1 on the bottom.' : `Keep this and you'll choose ${p.mull - 1} card${p.mull > 2 ? 's' : ''} to put on the bottom.`}</p>
       <div class="row"><button class="ghost grow" id="mMul">Mulligan</button><button class="pri grow" id="mKeep">Keep</button></div>`);
     $('mKeep').onclick = () => { DS.closeSheet(); res(false); };
@@ -3921,7 +3959,7 @@ async function askMulligan(p){
 function askCard(p, cards, title, optional){
   if (ai(p)) return Promise.resolve(cards[0]);
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(title)}</h2><div class="cards">${cards.slice(0, 150).map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div>${optional ? '<button class="ghost" id="acNone" style="width:100%;margin-top:12px">Done / none</button>' : ''}`);
+    DS.lockSheet(`<h2>${esc(title)}</h2><div class="cards">${cards.slice(0, 150).map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div>${optional ? '<button class="ghost" id="acNone" style="width:100%;margin-top:12px">Done / none</button>' : ''}`);
     $('sheetBody').querySelector('.cards').onclick = e => { const b = e.target.closest('[data-i]'); if (b){ DS.closeSheet(); res(cards[+b.dataset.i]); } };
     if ($('acNone')) $('acNone').onclick = () => { DS.closeSheet(); res(null); };
   });
@@ -3929,7 +3967,7 @@ function askCard(p, cards, title, optional){
 function askYes(p, q){
   if (G.autopilot || ai(p)) return Promise.resolve(true);
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(q)}</h2><div class="row"><button class="ghost grow" id="ynNo">No</button><button class="pri grow" id="ynYes">Yes</button></div>`);
+    DS.lockSheet(`<h2>${esc(q)}</h2><div class="row"><button class="ghost grow" id="ynNo">No</button><button class="pri grow" id="ynYes">Yes</button></div>`);
     $('ynYes').onclick = () => { DS.closeSheet(); res(true); };
     $('ynNo').onclick = () => { DS.closeSheet(); res(false); };
   });
@@ -3945,7 +3983,7 @@ function rollDice(p, sides, n, title, outcomes = [], ignoreLower = 0, diff = fal
   const roll = () => Array.from({ length: n }, () => RNG.die(sides));
   if (G.autopilot || ai(p) || G.fast) return Promise.resolve(roll());
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(title)}</h2>
+    DS.lockSheet(`<h2>${esc(title)}</h2>
       <div class="dieRow" id="dRow">${Array.from({ length: n }, () => `<div class="die">?</div>`).join('')}</div>
       <p id="dRes" style="text-align:center;font:700 18px Inter;margin:4px 0;min-height:24px"></p>
       ${outcomes.length ? `<div id="dOut">${outcomes.map((o, i) => `<div class="outc" data-o="${i}"><b>${o.lo}${o.hi !== o.lo ? '–' + o.hi : ''}</b> · ${esc(o.text)}</div>`).join('')}</div>` : ''}
@@ -3971,7 +4009,7 @@ function flipCoin(p, title, winText = '', loseText = ''){
   const thumbs = FR && FR.staticOn('FlipCoinDoubler', (S, c2) => !S.ValidPlayer || FR.valid(String(S.ValidPlayer).replace(/^You$/, 'Player.You'), p, c2));
   if (G.autopilot || ai(p) || G.fast) return Promise.resolve(thumbs ? (RNG.coin() || RNG.coin()) : RNG.coin());
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(title)}</h2>
+    DS.lockSheet(`<h2>${esc(title)}</h2>
       ${winText ? `<div class="outc"><b>Win</b> · ${esc(winText)}</div>` : ''}${loseText ? `<div class="outc"><b>Lose</b> · ${esc(loseText)}</div>` : ''}
       <div class="coin" id="cCoin">?</div>
       <p id="cRes" style="text-align:center;font:700 18px Inter;min-height:24px;margin:4px 0">Call it, then the coin flips</p>
@@ -3994,7 +4032,7 @@ function flipCoin(p, title, winText = '', loseText = ''){
 function askOption(p, title, labels, cards = null, piles = null){
   if (G.autopilot || ai(p)) return Promise.resolve(0);
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(title)}</h2>
+    DS.lockSheet(`<h2>${esc(title)}</h2>
       ${cards ? `<div class="cards">${cards.map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('')}</div>` : ''}
       <div class="pickGrid">${labels.map((l, i) => `<div><button data-i="${i}" style="width:100%;text-align:left;padding:14px">${esc(l)}</button>${piles?.[i] ? `<div class="cards">${piles[i].map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('') || '<span class="small dim">(empty)</span>'}</div>` : ''}</div>`).join('')}</div>`);
     $('sheetBody').onclick = e => { const b = e.target.closest('[data-i]'); if (b){ DS.closeSheet(); res(+b.dataset.i); } };
@@ -4007,7 +4045,7 @@ function askText(p, title, suggestions = [], anyCard = false){
       const pool = q && anyCard && window.DS?.suggest ? DS.suggest(q, 12) : suggestions.filter(x => !q || x.toLowerCase().includes(q.toLowerCase())).slice(0, 24);
       $('atList').innerHTML = pool.map(x => `<button data-v="${esc(x)}" style="text-align:left">${esc(x)}</button>`).join('') || '<span class="small dim">No matches</span>';
     };
-    DS.sheet(`<h2>${esc(title)}</h2><input id="atQ" placeholder="Type to search" autocomplete="off" style="width:100%;margin-bottom:8px"><div class="pickGrid" id="atList"></div>
+    DS.lockSheet(`<h2>${esc(title)}</h2><input id="atQ" placeholder="Type to search" autocomplete="off" style="width:100%;margin-bottom:8px"><div class="pickGrid" id="atList"></div>
       <button class="ghost" id="atUse" style="width:100%;margin-top:10px">Use what I typed</button>`);
     draw(); $('atQ').oninput = () => draw($('atQ').value.trim());
     $('atList').onclick = e => { const b = e.target.closest('[data-v]'); if (b){ DS.closeSheet(); res(b.dataset.v); } };
@@ -4019,7 +4057,7 @@ function askPile(p, cards, title){
   return new Promise(res => {
     const on = new Set();
     const draw = () => {
-      DS.sheet(`<h2>${esc(title)}</h2><p class="small dim">Pile 1: ${on.size} · Pile 2: ${cards.length - on.size}</p>
+      DS.lockSheet(`<h2>${esc(title)}</h2><p class="small dim">Pile 1: ${on.size} · Pile 2: ${cards.length - on.size}</p>
         <div class="cards">${cards.map((c, i) => `<button class="pc" data-i="${i}" style="${on.has(i) ? 'outline:3px solid var(--acc,#6aa7ff);border-radius:8px' : 'opacity:.75'}">${cardImg(c.name)}</button>`).join('')}</div>
         <button class="pri" id="apDone" style="width:100%;margin-top:12px">Done</button>`);
       $('sheetBody').querySelector('.cards').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const i = +b.dataset.i; on.has(i) ? on.delete(i) : on.add(i); draw(); };
@@ -4036,7 +4074,7 @@ function askOrder(p, cards, title){
       const left = cards.filter(c => !order.includes(c));
       if (!left.length){ DS.closeSheet(); return res(order); }
       if (left.length === 1){ order.push(left[0]); DS.closeSheet(); return res(order); }
-      DS.sheet(`<h2>${esc(title)}</h2><p class="small dim">Tap the card that goes ${order.length ? 'next' : 'on top'}</p><div class="cards">${left.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div>`);
+      DS.lockSheet(`<h2>${esc(title)}</h2><p class="small dim">Tap the card that goes ${order.length ? 'next' : 'on top'}</p><div class="cards">${left.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div>`);
       $('sheetBody').querySelector('.cards').onclick = e => { const b = e.target.closest('[data-i]'); if (b){ order.push(left[+b.dataset.i]); draw(); } };
     };
     draw();
@@ -4059,7 +4097,7 @@ function chooseModes(p, name, labels, n){
   return new Promise(res => {
     const pick = [];
     const draw = () => {
-      DS.sheet(`<h2>${esc(def(name)?.name || name)}: choose ${n > 1 ? n : 'one'}</h2><div style="display:grid;gap:8px">${labels.map((l, i) => `<button data-i="${i}" style="text-align:left" class="${pick.includes(i) ? 'pri' : ''}">${esc(l)}</button>`).join('')}</div>`);
+      DS.lockSheet(`<h2>${esc(def(name)?.name || name)}: choose ${n > 1 ? n : 'one'}</h2><div style="display:grid;gap:8px">${labels.map((l, i) => `<button data-i="${i}" style="text-align:left" class="${pick.includes(i) ? 'pri' : ''}">${esc(l)}</button>`).join('')}</div>`);
       $('sheetBody').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; pick.push(+b.dataset.i); if (pick.length >= n){ DS.closeSheet(); res(pick); } else draw(); };
     };
     draw();
@@ -4068,7 +4106,7 @@ function chooseModes(p, name, labels, n){
 function askYesCard(p, cards, title, about){
   if (G.autopilot) return Promise.resolve(null);
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(title)}</h2>${def(about.name).img ? `<img class="bigCard" src="${esc(def(about.name).img)}" alt="" style="width:160px">` : ''}<div class="cards">${cards.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div>
+    DS.lockSheet(`<h2>${esc(title)}</h2>${def(about.name).img ? `<img class="bigCard" src="${esc(def(about.name).img)}" alt="" style="width:160px">` : ''}<div class="cards">${cards.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div>
       <p class="small dim">Tap a counterspell to use it.</p><button id="aNo" style="width:100%">Let it resolve</button>`);
     $('sheetBody').querySelector('.cards').onclick = e => { const b = e.target.closest('[data-i]'); if (b){ DS.closeSheet(); res(cards[+b.dataset.i]); } };
     $('aNo').onclick = () => { DS.closeSheet(); res(null); };
@@ -4077,7 +4115,7 @@ function askYesCard(p, cards, title, about){
 function askNumber(title, min, max, val){
   if (G.autopilot) return Promise.resolve(val);
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(title)}</h2><input type="range" id="nR" min="${min}" max="${max}" value="${val}" style="width:100%"><p style="text-align:center;font-size:28px" id="nV">${val}</p><button class="pri" id="nOk" style="width:100%">OK</button>`);
+    DS.lockSheet(`<h2>${esc(title)}</h2><input type="range" id="nR" min="${min}" max="${max}" value="${val}" style="width:100%"><p style="text-align:center;font-size:28px" id="nV">${val}</p><button class="pri" id="nOk" style="width:100%">OK</button>`);
     $('nR').oninput = e => $('nV').textContent = e.target.value;
     $('nOk').onclick = () => { DS.closeSheet(); res(+$('nR').value); };
   });
@@ -4085,7 +4123,7 @@ function askNumber(title, min, max, val){
 function askTarget(p, perms, players, why, optional = true){
   if (ai(p)){ const t = perms.filter(m => m.ctrl !== p.i).sort((a, b) => threat(b) - threat(a))[0]; return Promise.resolve(t ? { perm: t } : players[0] ? { player: players[0] } : null); }
   return new Promise(res => {
-    DS.sheet(`<h2>${esc(why)}</h2>
+    DS.lockSheet(`<h2>${esc(why)}</h2>
       ${players.length ? `<div class="seg">${players.map(q => `<button class="chip" data-p="${q.i}">${esc(q.name)} (${q.life})</button>`).join('')}</div>` : ''}
       ${G.players.map(q => { const ms = perms.filter(m => m.ctrl === q.i); return ms.length ? `<h4 style="font:600 12px Inter;color:var(--dim);margin:10px 0 4px">${esc(q.name)}</h4><div class="cards">${ms.map(m => permHtml(m)).join('')}</div>` : ''; }).join('')}
       ${optional ? '<button class="ghost" id="tNone" style="width:100%;margin-top:12px">No target / done</button>' : ''}`);
@@ -4107,7 +4145,7 @@ async function chooseMode(p, name, modes){
   }
   return new Promise(res => {
     const txt = def(name).text.split('\n').filter(l => /^[•●]/.test(l));
-    DS.sheet(`<h2>${esc(def(name).name)}: choose one</h2><div style="display:grid;gap:8px">${modes.map((m, i) => `<button ${m ? '' : 'disabled'} data-i="${i}" style="text-align:left">${esc((txt[i] || 'Mode ' + (i + 1)).replace(/^[•●]\s*/, ''))}${m ? '' : ' (not automated)'}</button>`).join('')}</div>`);
+    DS.lockSheet(`<h2>${esc(def(name).name)}: choose one</h2><div style="display:grid;gap:8px">${modes.map((m, i) => `<button ${m ? '' : 'disabled'} data-i="${i}" style="text-align:left">${esc((txt[i] || 'Mode ' + (i + 1)).replace(/^[•●]\s*/, ''))}${m ? '' : ' (not automated)'}</button>`).join('')}</div>`);
     $('sheetBody').onclick = e => { const b = e.target.closest('[data-i]'); if (b){ DS.closeSheet(); res(modes[+b.dataset.i]); } };
   });
 }
