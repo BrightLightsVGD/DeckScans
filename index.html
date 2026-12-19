@@ -277,6 +277,10 @@ section.view.on{display:block}
 <style>
 .deckTile{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
 .deckTile:first-child{border-top:0}
+.dSwipe{position:relative;overflow:hidden;border-top:1px solid var(--line)}.dSwipe:first-child{border-top:0}
+.dSwipe .deckTile{position:relative;z-index:1;background:var(--panel);border-top:0;transition:transform .18s;touch-action:pan-y}
+.dSwipe.drag .deckTile{transition:none}
+.dDel{position:absolute;right:0;top:0;bottom:0;width:96px;border:0;border-radius:0;background:var(--bad,#c33);color:#fff;font-weight:700}
 .deckTile img,.deckTile .ph{width:64px;height:48px;border-radius:8px;object-fit:cover;background:var(--panel2);flex:none}
 .deckTile b{display:block}
 .cmdZone{display:flex;gap:10px;flex-wrap:wrap}
@@ -1536,11 +1540,32 @@ function renderDecks(){
 function drawDecks(){
   $('deckList').innerHTML = S.decks.length ? S.decks.map(d => {
     const c = d.cmd[0] ? info(d.cmd[0]) : null, n = d.cmd.length + total(d.cards);
-    return `<div class="deckTile" data-id="${esc(d.id)}">${c?.art ? `<img src="${esc(c.art)}" alt="">` : '<div class="ph"></div>'}
-      <div class="grow"><b>${esc(d.name)}</b><span class="small dim">${d.cmd.length ? esc(d.cmd.join(' + ')) : 'No commander yet'} · ${n}/100</span></div><span class="dim">›</span></div>`;
+    return `<div class="dSwipe" data-id="${esc(d.id)}"><button class="dDel" data-del="${esc(d.id)}">Delete</button><div class="deckTile" data-id="${esc(d.id)}">${c?.art ? `<img src="${esc(c.art)}" alt="">` : '<div class="ph"></div>'}
+      <div class="grow"><b>${esc(d.name)}</b><span class="small dim">${d.cmd.length ? esc(d.cmd.map(shownName).join(' + ')) : 'No commander yet'} · ${n}/100</span></div><span class="dim">›</span></div></div>`;
   }).join('') : '<p class="dim">No decks yet. Tap “New deck” to start one.</p>';
 }
-$('deckList').onclick = e => { const t = e.target.closest('.deckTile'); if (t){ openDeckId = t.dataset.id; go('deck'); } };
+// swipe a deck left to show Delete; a swipe never opens the deck
+let dsw = null, dswMoved = false;
+$('deckList').addEventListener('touchstart', e => { const w = e.target.closest('.dSwipe'); if (!w || e.target.closest('.dDel')) return; const t = e.touches[0];
+  document.querySelectorAll('.dSwipe.open').forEach(x => { if (x !== w){ x.classList.remove('open'); x.querySelector('.deckTile').style.transform = ''; } });
+  dsw = { w, x:t.clientX, y:t.clientY, base: w.classList.contains('open') ? -96 : 0, dx:0 }; dswMoved = false; }, { passive:true });
+$('deckList').addEventListener('touchmove', e => { if (!dsw) return; const t = e.touches[0], dx = t.clientX - dsw.x, dy = t.clientY - dsw.y;
+  if (!dswMoved && Math.abs(dy) > Math.abs(dx)) { dsw = null; return; }
+  if (Math.abs(dx) > 8){ dswMoved = true; dsw.w.classList.add('drag'); dsw.dx = dx; dsw.w.querySelector('.deckTile').style.transform = `translateX(${Math.min(0, Math.max(-140, dsw.base + dx))}px)`; } }, { passive:true });
+$('deckList').addEventListener('touchend', () => { if (!dsw) return; const w = dsw.w, open = dsw.base + dsw.dx < -48; w.classList.remove('drag');
+  w.classList.toggle('open', open); w.querySelector('.deckTile').style.transform = open ? 'translateX(-96px)' : ''; dsw = null; }, { passive:true });
+function deleteDeck(id){
+  const i = S.decks.findIndex(d => d.id === id); if (i < 0) return; const d = S.decks[i];
+  confirmSheet('Delete deck?', `“${d.name}” will be removed. Cards in your collection stay.`, 'Delete', () => {
+    S.decks.splice(i, 1); save(); render();
+    toast(`Deleted ${d.name}`);
+  });
+}
+$('deckList').onclick = e => {
+  const del = e.target.closest('[data-del]'); if (del) return deleteDeck(del.dataset.del);
+  if (dswMoved){ dswMoved = false; return; }
+  const w = e.target.closest('.dSwipe.open'); if (w){ w.classList.remove('open'); w.querySelector('.deckTile').style.transform = ''; return; }
+  const t = e.target.closest('.deckTile'); if (t){ openDeckId = t.dataset.id; go('deck'); } };
 $('newDeck').onclick = () => promptSheet('New deck', 'Deck name', '', name => {
   const d = { id: 'd' + Date.now().toString(36), name: name || 'Untitled deck', cmd: [], cards: {}, created: Date.now() };
   S.decks.push(d); save(); openDeckId = d.id; go('deck');
