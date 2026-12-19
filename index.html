@@ -603,7 +603,15 @@ function ensureCards(names){
 // a card's details — with the pictures of the version you own (the one you have most copies of)
 const baseInfo = n => CARDS[n] || { name:n, cost:'', cmc:0, type:'', text:'', ci:[], legal:'legal', img:'', sm:'', art:'' };
 const OWNVIEW = new Map();
-function ownedKey(n){ const vs = S.vers?.[n]; if (!vs) return null; let best = null, c = 0; for (const [k, v] of Object.entries(vs)) if (v > c){ best = k; c = v; } return best; }
+function topKey(vs){ let best = null, c = 0; for (const [k, v] of Object.entries(vs || {})) if (v > c){ best = k; c = v; } return best; }
+function deckKey(d, n){ return d && (topKey(d.vc?.[n]) || (d.ver?.[n] ? vkey(d.ver[n]) : null)); }
+function ownedKey(n){ try { return ownedKey0(n); } catch { return topKey(S.vers?.[n]); } }
+function ownedKey0(n){
+  if (typeof view !== 'undefined' && view === 'deck' && typeof openDeckId !== 'undefined'){ const k = deckKey(deckById(openDeckId), n); if (k) return k; }
+  const k = topKey(S.vers?.[n]); if (k) return k;
+  for (const d of S.decks || []){ const k2 = deckKey(d, n); if (k2) return k2; }
+  return null;
+}
 function verImgs(n, k){
   const [set, cn] = k.split('|');
   const p = (typeof PR !== 'undefined' && PR[n] || []).find(x => x.set === set && x.cn === cn);
@@ -621,11 +629,11 @@ const info = n => {
   const v = Object.assign({}, base, verImgs(n, k)); OWNVIEW.set(n, { ck, v }); return v;
 };
 // load the printing lists for owned versions in the background, a few at a time
-const VERQ = new Set(); let verBusy = false, verRender = 0;
-function queueVerLoad(n){ if (VERQ.has(n)) return; VERQ.add(n); if (!verBusy) setTimeout(runVerQ, 50); }
+const VERQ = new Set(), VERTRIED = new Set(); let verBusy = false, verRender = 0;
+function queueVerLoad(n){ if (VERQ.has(n) || VERTRIED.has(n)) return; VERTRIED.add(n); VERQ.add(n); if (!verBusy) setTimeout(runVerQ, 50); }
 async function runVerQ(){
   verBusy = true;
-  for (const n of VERQ){ VERQ.delete(n); if (!(typeof PR !== 'undefined' && PR[n])) { try { await printings(n); } catch {} await new Promise(r => setTimeout(r, 120)); } }
+  for (const n of VERQ){ VERQ.delete(n); try { await printings(n, true); } catch {} await new Promise(r => setTimeout(r, 120)); }
   verBusy = false; clearTimeout(verRender); verRender = setTimeout(() => { OWNVIEW.clear(); try { render(); } catch {} }, 200);
 }
 
@@ -688,9 +696,18 @@ function trimPrint(c){
     img:im.normal || '', sm:im.small || '', art:im.art_crop || '', ill:c.illustration_id || f.illustration_id || c.id, rel:c.released_at || '' };
 }
 const prLoading = {};
-function printings(name){
-  // a cached list made before a reskin printing came out gets refreshed
-  if (PR[name] && HINT[name] && !PR[name].some(p => HINT[name].prints.some(([st, cn]) => p.set === st && p.cn === cn))) delete PR[name];
+let PRT = store.get('ds_prints_t', {});   // name -> when its list was fetched
+let REALPRINTS = null;                    // real name -> reskin printings ([set, #]) from flavor.json
+function prStale(name, want){
+  const L = PR[name]; if (!L) return false;
+  const has = ([st, cn]) => L.some(p => p.set === st && p.cn === cn);
+  if (!REALPRINTS && Object.keys(ALIAS).length){ REALPRINTS = {}; for (const a of Object.values(ALIAS)) (REALPRINTS[a.n] ||= []).push(...a.p); }
+  if ((REALPRINTS?.[name] || []).some(x => !has(x))) return true;          // a reskin (like Spock) came out after the list was saved
+  if (want){ const k = ownedKey(name); if (k){ const [st, cn] = k.split('|'); if (!has([st, cn])) return true; } }
+  return !PRT[name] || Date.now() - PRT[name] > 21 * 864e5;               // older than 3 weeks
+}
+function printings(name, want = false){
+  if (prStale(name, want)) delete PR[name];
   if (PR[name]) return Promise.resolve(PR[name]);
   return prLoading[name] ||= (async () => {
     const out = [];
@@ -704,7 +721,7 @@ function printings(name){
         if (url) await sleep(110);
       }
     } catch (e){ console.warn('printings failed', e); }
-    if (out.length){ PR[name] = out; savePR(); }
+    if (out.length){ PR[name] = out; PRT[name] = Date.now(); savePR(); try { localStorage.setItem('ds_prints_t', JSON.stringify(PRT)); } catch {} OWNVIEW.delete(name); }
     delete prLoading[name];
     return out;
   })();
@@ -2194,8 +2211,20 @@ window.DS = { addTo, openConfirm, isIllegal, companionIssues, artFor, loadVersio
 boot();
 }
 </script>
-<script src="rules.js"></script>
-<script src="forge.js"></script>
-<script src="play.js"></script>
+<script>
+const BUILD = '__BUILD__';
+async function checkUpdate(){
+  if (BUILD.startsWith('__')) return;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache:'no-store' }); if (!r.ok) return;
+    const { b } = await r.json();
+    if (b && b !== BUILD && sessionStorage.getItem('ds_upd') !== b){ sessionStorage.setItem('ds_upd', b); location.replace(location.pathname + '?v=' + b.slice(0, 8) + location.hash); }
+  } catch {}
+}
+checkUpdate(); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+</script>
+<script src="rules.js?v=__BUILD__"></script>
+<script src="forge.js?v=__BUILD__"></script>
+<script src="play.js?v=__BUILD__"></script>
 </body>
 </html>
