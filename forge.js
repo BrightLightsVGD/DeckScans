@@ -778,6 +778,7 @@ function runtime(E){
       const score = o => {
         if (isPlayer(o)) return bad ? (o === ctx.p ? -99 : (o === E.archenemy(ctx.p) ? 20 : 10) + (40 - o.life) / 4) : (o === ctx.p ? 20 : -5);
         const mine = ctrlOf(o) === ctx.p, v = E.threat(o);
+        if (E.G().aiHint && o.uid === E.G().aiHint) return 5000;   // the bot is aiming this at a particular creature
         if (sa.api === 'DealDamage' && !isPlayer(o)){ const n = amount(p.NumDmg, ctx); const left = E.stats(o).t - (o.dmg || 0); if (left > n && !E.has(o, 'deathtouch')) return mine ? -99 : v - 20; }
         return bad ? (mine ? -50 - v : v + (ctrlOf(o) === E.archenemy(ctx.p) ? 3 : 0)) : (mine ? v + 10 : -50);
       };
@@ -863,6 +864,36 @@ function runtime(E){
   }
 
   /* ---------- running an ability ---------- */
+  // is a target chosen earlier still legal now?
+  function stillLegal(o, sa, ctx){
+    if (isPlayer(o)) return !o.lost;
+    const G = E.G();
+    if ((G.stack || []).includes(o)) return !o.countered;
+    if (isPerm(o)){ const m = E.findPerm(o.uid); if (!m) return false; if (sa.p.ValidTgts && !valid(sa.p.ValidTgts, m, ctx)) return false; if (ctrlOf(m) !== ctx.p && (E.has(m, 'hexproof') || E.has(m, 'shroud'))) return false; if (protectedFrom && ctx.src && protectedFrom(m, ctx.src)) return false; return true; }
+    return G.players.some(q => [q.gy, q.ex, q.hand, q.lib].some(z => z.includes(o)));
+  }
+  // choose every target of a spell or ability now, as it goes on the stack (they're checked again when it resolves)
+  async function pretarget(sa, ctx){
+    ctx.pre ||= new Map();
+    let x = sa, k = 0;
+    while (x && k++ < 12){
+      if (x.p.ValidTgts && x.api !== 'Charm'){
+        const tg = await chooseTargets(x, ctx);
+        if (tg === null){ ctx.wardCountered = true; return false; }
+        ctx.pre.set(x, tg);
+      }
+      if (x.api === 'Charm') break;          // modes (and their targets) are chosen as it resolves
+      x = x.p.SubAbility && sv(ctx.C, x.p.SubAbility);
+    }
+    return true;
+  }
+  // a spell whose targets are all gone doesn't resolve
+  function fizzles(ctx){
+    if (!ctx.pre || !ctx.pre.size) return false;
+    let any = false;
+    for (const [sa, list] of ctx.pre){ if (!list.length) continue; any = true; if (list.some(o => stillLegal(o, sa, ctx))) return false; }
+    return any;
+  }
   async function run(sa, ctx, depth = 0){
     if (!sa || depth > 25 || E.G().over) return;
     const p = sa.p;
@@ -877,7 +908,8 @@ function runtime(E){
       }
       if (go){
         const redir = ctx.src && ctx.src.redirectBy != null && E.G().players[ctx.src.redirectBy];
-        const tg = await chooseTargets(sa, redir && redir !== ctx.p ? Object.assign({}, ctx, { p: redir }) : ctx);
+        const pre = !redir && ctx.pre && ctx.pre.has(sa) ? ctx.pre.get(sa).filter(o => stillLegal(o, sa, ctx)) : null;
+        const tg = pre ? pre : await chooseTargets(sa, redir && redir !== ctx.p ? Object.assign({}, ctx, { p: redir }) : ctx);
         if (tg === null){ go = false; ctx.wardCountered = true; }
         else if (p.ValidTgts && !tg.length && (p.TargetMin == null || amount(p.TargetMin, ctx) > 0) && sa.api !== 'Counter') go = false;
         else ctx.tgts = tg;
@@ -2234,7 +2266,7 @@ function runtime(E){
     return true;
   }
 
-  return { run, collect, fire, defined, valid, amount, applyStatics, costReduction, blockAllowed, harmful, chooseTargets, API, makeTokens, replace, manaBonus, alwaysTriggers, staticOn, staticsOf, selfStatics, phaseIs, cantTarget, replList, vmatch, protectedFrom, protections, condOK };
+  return { run, collect, fire, defined, valid, amount, applyStatics, costReduction, blockAllowed, harmful, chooseTargets, API, makeTokens, replace, manaBonus, alwaysTriggers, staticOn, staticsOf, selfStatics, phaseIs, cantTarget, replList, vmatch, pretarget, fizzles, protectedFrom, protections, condOK };
 }
 
 const Forge = { load, get, parse, parseSA, parseParams, analyze, runtime, token, keyOf, fnv, sv, abilityFeatures, CARD_TYPES, SUPERTYPES };

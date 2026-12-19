@@ -960,7 +960,18 @@ async function runTriggers(){
         else if (it.sa){ await FR.run(it.sa, it.ctx); }
         else if (it.etb){ if (it.optional && !ai(it.p) && !(await askYes(it.p, it.optional))) continue; if (it.optional && ai(it.p) && it.etb.api === 'Clone' && !allPerms().some(o => o !== it.m && isCreature(o))) continue; await FR.run(it.etb, { C: it.C, src: it.m, srcPerm: it.m, p: it.p, remembered: [], chosen: {} }); }
         else if (it.saga){ await sagaStep(it.m, it.p); }
-        else { if (it.ctx?.p?.lost) continue; await FR.fire(it); }
+        else {
+          if (it.ctx?.p?.lost) continue;
+          const human = G.players.find(q => !q.bot && !q.lost);
+          if (stopMode() === 'all' && human && !G.autopilot && it.C && canRespond(human)){
+            const obj = { uid: uid(), name: it.ctx?.src?.name || it.C.name, trigger: true, caster: it.ctx?.p?.i ?? 0 };
+            (G.stack ||= []).push(obj); draw_();
+            await priorityRound(it.ctx.p, obj, `${nm(obj.name)} triggers`);
+            G.stack = G.stack.filter(o => o !== obj);
+            if (obj.countered){ log(`${nm(obj.name)}'s trigger is countered`, it.ctx.p.i); continue; }
+          }
+          await FR.fire(it);
+        }
       } catch (e){ console.warn(e); log(`⚠️ ${e.message}`); }
       checkState(); draw_();
       continue;
@@ -1353,6 +1364,7 @@ const spellEffects = d => d.forge ? forgeSummary(d).spell : (d.rules.spell || []
 async function cast(p, card, fromCz, free = false){
   const d = def(card.name);
   { const why = castBlocked(p, card, fromCz); if (why){ if (!ai(p)) DS.toast(why); log(`🚫 ${p.name} can't cast ${d.name}`, p.i); return false; } }
+  p.acted = (p.acted || 0) + 1;
   card.castFrom = fromCz ? 'Command' : zoneOf(p, card);
   if (card.altCost == null) card.altPaid = false;
   const cost = castCost(p, card, fromCz);
@@ -1466,7 +1478,17 @@ async function cast(p, card, fromCz, free = false){
   const gone = () => G.players.some(q => [q.hand, q.gy, q.ex, q.lib, q.cz].some(z => z.includes(card)));
   if (gone()){ G.stack = G.stack.filter(c => c !== card); log(`${d.name} left the stack`, p.i); return true; }
   // others may counter it
-  const wasCountered = await offerCounter(p, card) || card.countered;
+  // targets are chosen now, as it goes on the stack
+  card.spell = true; card.targets = []; delete card.countered;
+  const sctx = { C: d.forge, src: card, p, x, remembered: [], chosen: {} };
+  if (!d.permanent && d.forge && d.rules.spellSA && FR){
+    const ok = await FR.pretarget(d.rules.spellSA, sctx);
+    if (!ok) card.countered = true;
+    card.targets = sctx.pre ? [...sctx.pre.values()].flat() : [];
+    if (card.targets.length) draw_();
+  }
+  if (!card.countered && !d.rules.splitSecond) await priorityRound(p, card, `${p.name === 'You' ? 'You cast' : p.name + ' casts'} ${d.name}`);
+  const wasCountered = !!card.countered;
   if (!wasCountered && gone()){ G.stack = G.stack.filter(c => c !== card); log(`${d.name} left the stack`, p.i); return true; }
   if (wasCountered){ delete card.countered; G.stack = G.stack.filter(c => c !== card); if (fromCz) p.cz.push(card); else if (card.after === 'exile'){ delete card.after; p.ex.push(card); } else if (!d.token){ delete card.after; toGy(p, card); } await runTriggers(); return true; }
   G.stack = G.stack.filter(c => c !== card);
@@ -1490,7 +1512,7 @@ async function cast(p, card, fromCz, free = false){
       if (d.land) for (const o of p.bf) queueTriggers(p, o, 'landfall');
     }
   } else if (d.forge){
-    if (d.rules.spellSA) await FR.run(d.rules.spellSA, { C: d.forge, src: card, p, x, remembered: [], chosen: {} });
+    if (d.rules.spellSA){ if (FR.fizzles(sctx)) log(`${d.name} does nothing — its targets are gone`, p.i); else await FR.run(d.rules.spellSA, sctx); }
     if (card.fused){ const base = def(card.name.split('§')[0]).forge; const other = card.name.includes('§1') ? base.faces[0] : base.faces[1]; const sa = other && (other.A || []).find(x => x && x.kind === 'SP'); if (sa){ log(`${p.name} resolves the other half (fuse)`, p.i); await FR.run(sa, { C: Object.assign({}, other, { svars: Object.assign({}, base.svars, other.svars) }), src: card, p, x, remembered: [], chosen: {} }); } delete card.fused; }
     for (const sn of card.spliced || []){ const sd = def(sn); if (sd.rules.spellSA) await FR.run(sd.rules.spellSA, { C: sd.forge, src: card, p, x, remembered: [], chosen: {} }); }
     delete card.spliced;
@@ -1882,6 +1904,8 @@ async function combat(p, attackers){
   }
   UI.blk = [...blocks].flatMap(([au, bl]) => bl.map(b => ({ b: b.uid, a: au })));
   if (UI.blk.length && !G.fast){ draw_(); await sleep(Math.max(450, (G.speed || 450) * 1.4)); }
+  // everyone gets priority after blockers: pump spells, removal, tricks
+  if (UI.blk.length){ await priorityRound(p, null, 'Blockers are declared'); for (const [au, bl] of blocks){ for (let i = bl.length - 1; i >= 0; i--) if (!findPerm(bl[i].uid)) bl.splice(i, 1); } }
   for (const [au, bl] of blocks) if (bl.length) log(`🛡️ ${bl.map(b => def(b.name).name).join(' + ')} block${bl.length === 1 ? 's' : ''} ${def(findPerm(au)?.name || '').name}`, bl[0].ctrl);
   for (const [au, bl] of blocks) for (const b of bl){ queueTriggers(ctrlOf(b), b, 'block'); b.blocking = au; event('block', { card: b }); }
   event('blockersDeclared', { player: p });
@@ -2173,7 +2197,8 @@ async function useLoyalty(p, m, ab){
   m.loyalty += ab.cost; m.loyaltyUses = (m.loyaltyUses || 0) + 1;
   m.usedLoyalty = !(FR && FR.staticsOf('NumLoyaltyAct').some(([S, c2]) => S.Twice === 'True' && FR.valid(S.ValidCard || 'Planeswalker.YouCtrl', m, c2)) && m.loyaltyUses < 2);
   log(`${p.name} uses ${d.name} (${ab.cost >= 0 ? '+' : ''}${ab.cost})`, p.i);
-  if (ab.sa) await FR.run(ab.sa, { C: d.forge, src: m, srcPerm: m, p, remembered: [], chosen: {} });
+  p.acted = (p.acted || 0) + 1;
+  if (ab.sa) await stackAbility(p, m, ab.sa, { C: d.forge, src: m, srcPerm: m, p, remembered: [], chosen: {} }, `${p.name} uses ${nm(m.name)} (${ab.cost >= 0 ? '+' : ''}${ab.cost})`);
   else if (Array.isArray(ab.effects)) await resolve(p, ab.effects, m, { name: d.name });
   await runTriggers(); checkState();
 }
@@ -2866,7 +2891,8 @@ async function useAbility(p, m, a){
   event('ability', { card: m, player: p });
   if (a.levelUp){ addCounter(m, 'LEVEL', 1); log(`${d.name} levels up (${(m.cn || {}).LEVEL})`, p.i); await runTriggers(); return true; }
   if (a.classLevel){ if (a.classLevel !== (m.classLevel || 1) + 1){ log(`${d.name}: level up one step at a time`, p.i); return false; } m.classLevel = a.classLevel; log(`${d.name} reaches level ${a.classLevel}`, p.i); await runTriggers(); return true; }
-  if (a.forge) await FR.run(a.sa, { C: a.C || d.forge, src: m, srcPerm: m, p, remembered: [], chosen: {}, x: paid.x });
+  p.acted = (p.acted || 0) + 1;
+  if (a.forge) await stackAbility(p, m, a.sa, { C: a.C || d.forge, src: m, srcPerm: m, p, remembered: [], chosen: {}, x: paid.x }, `${p.name === 'You' ? 'You activate' : p.name + ' activates'} ${nm(m.name)}`);
   else await resolve(p, a.effects, m, { name: d.name });
   await runTriggers(); checkState();
   return true;
@@ -3640,7 +3666,11 @@ async function checkDecks(){
       <div class="bar" style="width:100%;margin:6px 0"><i style="width:${r.ok / r.total * 100}%"></i></div></summary>
       <ul class="unk">${r.bad.map(b => `<li><b style="color:var(--ink)">${esc(b.n)}</b> — ${esc(b.lines.join(' / ').slice(0, 160))}</li>`).join('') || '<li>Everything automated ✓</li>'}</ul></details>`).join('')}
     <label class="toggle" style="margin-top:10px"><input type="checkbox" id="pAuto"> Watch only (a bot plays your deck too)</label>
+    <label class="small dim" style="display:block;margin-top:8px">Stop to let me respond</label>
+    <select id="pStop" style="margin-top:4px"><option value="smart">When an opponent does something and I can answer</option><option value="all">Everything (my own spells and every trigger too)</option><option value="never">Never — just play</option></select>
     <button class="pri" id="pStart" style="width:100%;margin-top:6px">Start game</button></div>`;
+  $('pStop').value = DS.S().stopMode || 'smart';
+  $('pStop').onchange = e => { DS.S().stopMode = e.target.value; DS.save?.(); };
   $('pStart').onclick = async () => {
     $('pStart').disabled = true; $('pStart').textContent = 'Loading your card versions…';
     try { await DS.loadVersionArt(decks.flatMap(d => [...d.cmds, ...d.list.map(x => x[1])])); } catch {}
@@ -3720,7 +3750,7 @@ function drawGame(){
     <div class="logline" id="plLog">${esc(G.log.slice(-1)[0]?.msg || '')}</div>
     ${DS.S().tableView !== false && DS.S().tableRotate == null ? `<div class="zone rotHint"><p>👀 Turn your phone sideways to see the whole table — everyone's cards at once.</p><button class="pri grow" id="rhRot">Rotate it for me</button><button class="ghost grow" id="rhKeep">Keep this view</button></div>` : `<div style="text-align:right;margin:-4px 0 6px"><button class="ghost" id="rhTable" style="min-height:28px;padding:2px 10px;font-size:12px">🗺 Full table</button></div>`}
     ${UI.prompt ? `<div class="zone" style="border-color:var(--accent)"><b>${esc(UI.prompt)}</b></div>` : ''}
-    ${(G.stack || []).length ? `<div class="zone"><h4>On the stack (top resolves first)</h4><div class="cards">${G.stack.slice().reverse().map(c => `<span class="pc" title="${esc(P(c.caster ?? 0).name)}">${cardImg(c.name)}<span class="badge">${esc(P(c.caster ?? 0).name.slice(0, 6))}</span></span>`).join('')}</div></div>` : ''}
+    ${(G.stack || []).length ? `<div class="zone"><h4>On the stack (top resolves first)</h4><div class="cards">${G.stack.slice().reverse().map(c => `<span class="pc" title="${esc(P(c.caster ?? 0).name)}">${cardImg(c.name)}<span class="badge">${esc(P(c.caster ?? 0).name.slice(0, 6))}${c.ability ? ' · ability' : c.trigger ? ' · trigger' : ''}</span></span>${(c.targets || []).length ? `<span class="small" style="align-self:center">→ ${esc((c.targets || []).map(t => t.uid ? (findPerm(t.uid) ? `${findPerm(t.uid).ctrl === you().i ? 'your ' : ''}${nm(findPerm(t.uid).name)}` : nm(t.name || '')) : t.i != null ? (t === you() ? 'you' : t.name) : '').filter(Boolean).join(', '))}</span>` : ''}`).join('')}</div></div>` : ''}
     ${blkMode ? `<div class="zone" style="border-color:var(--bad)"><h4>Attacking you — tap an attacker, then tap your blocker</h4><div class="cards">${blkMode.attackers.map(a => permHtml(a, (blkMode.pick === a.uid ? 'on ' : '') + 'atk')).join('')}</div></div>` : ''}
     <div class="zone" data-p="${me.i}"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.viewAs != null ? `${me.name} — you're playing their turn` : G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null) ? `<button class="sm ghost" id="plAdv">From exile (${me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null).length})</button>` : ''}${G.plane ? `<button class="sm ghost" id="plPlane">🌐 ${esc(nm(G.plane.name))}</button>` : ''}${(G.schemes || []).length || G.archenemy != null ? `<button class="sm ghost" id="plSch">😈 ${(G.schemes || []).length}</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
     ${me.companion ? `<div class="zone"><h4>Companion</h4><div class="row" style="align-items:center;gap:10px"><span class="pc" data-compview="1">${cardImg(me.companion.name)}</span><button class="pri grow" id="plComp" ${myMain() && canFetchCompanion(me) ? '' : 'disabled'}>Pay {3}: put ${esc(nm(me.companion.name))} into your hand</button></div></div>` : ''}
@@ -3901,6 +3931,115 @@ function waitFor(type, setupFn){
 }
 async function humanPhase(p, phase){
   await waitFor('main');
+}
+
+/* =====================================================================
+   PRIORITY & THE STACK
+   Whenever a spell or ability goes on the stack, players get priority in turn order, starting with the
+   player who put it there. Anyone may respond (instants, flash, abilities); a response goes on top and
+   gets its own round, so the newest thing always resolves first. Something resolves only after
+   everyone passes in a row. Targets are chosen as it goes on the stack and checked again on resolution.
+   ===================================================================== */
+const stopMode = () => DS.S().stopMode || 'smart';      // smart: when an opponent does something and you can answer · all: everything · never
+async function priorityRound(owner, obj, what){
+  const order = [];
+  for (let i = 0; i < G.players.length; i++){ const q = G.players[(owner.i + i) % G.players.length]; if (!q.lost) order.push(q); }
+  let passes = 0, k = 0;
+  while (passes < order.length && k < 60){
+    if (G.over || (obj && (obj.countered || !(G.stack || []).includes(obj)))) return;
+    const q = order[k % order.length]; k++;
+    const before = q.acted || 0;
+    await givePriority(q, owner, obj, what);
+    if ((q.acted || 0) > before) passes = 0; else passes++;
+  }
+}
+async function givePriority(q, owner, obj, what){
+  if (q.lost) return;
+  if (!ai(q) && !G.autopilot){
+    const mode = stopMode();
+    if (mode === 'never') return;
+    if (mode === 'smart' && (q === owner || obj?.trigger)) return;
+    if (!canRespond(q)) return;
+    const tl = (obj?.targets || []).map(t => t.uid ? targetLabel(findPerm(t.uid) ? t.uid : '') || nm(t.name || '') : t.i != null ? (t === q ? 'you' : t.name) : '').filter(Boolean);
+    UI.prompt = `${what}${tl.length ? ' → ' + tl.join(', ') : ''} — respond, or Pass.`;
+    UI.respondTo = obj;
+    await asSelf(q, () => waitFor('instant'));
+    UI.respondTo = null;
+    return;
+  }
+  await botPriority(q, owner, obj);
+}
+// the bots' side: counter, protect, kill in response, combat tricks
+async function botPriority(q, owner, obj){
+  if (q === owner && obj) return;               // bots don't respond to their own things
+  if (!obj){ await botCombatTricks(q); return; }
+  if (obj.spell){
+    const card = obj, d = def(card.name);
+    if (await botCounter(q, owner, card)) return;
+    const tg = card.targets || [];
+    const hitsMine = tg.filter(t => t.uid && findPerm(t.uid) && findPerm(t.uid).ctrl === q.i);
+    const sum = spellEffects(d);
+    const harmful = sum.some(e => ['destroy', 'exile', 'bounce', 'dmg', 'damage'].includes(e.t)) || (FR && d.rules.spellSA && FR.harmful(d.rules.spellSA));
+    // save a creature that's being targeted
+    if (harmful && hitsMine.length){
+      const m = findPerm(hitsMine[0].uid);
+      if (threat(m) > 6){ for (const c of q.hand.slice()){ const cd = def(c.name); if (!flashOK(q, c) || cd.land || !canCast(q, c, false)) continue;
+        if (/hexproof|indestructible|protection from|phase out|return target creature you control/i.test(cd.text || '')){ G.aiHint = m.uid; try { await cast(q, c, false); } finally { G.aiHint = null; } return; } } }
+    }
+    // an opponent is boosting or enchanting their creature: kill it in response
+    const helpsThem = !harmful && tg.some(t => t.uid && findPerm(t.uid) && findPerm(t.uid).ctrl === owner.i) && (d.aura || sum.some(e => e.t === 'pump'));
+    if (helpsThem && owner !== q){ const m = findPerm(tg.find(t => t.uid && findPerm(t.uid)).uid);
+      for (const c of q.hand.slice()){ const cd = def(c.name), eff = spellEffects(cd); if (!flashOK(q, c) || cd.land || !canCast(q, c, false)) continue;
+        if (eff.some(e => e.t === 'destroy' || e.t === 'exile') && threat(m) > 4){ G.aiHint = m.uid; try { await cast(q, c, false); } finally { G.aiHint = null; } return; } } }
+  }
+}
+// a bot's counterspell against something scary
+async function botCounter(q, caster, card){
+  const d = def(card.name);
+  if (d.rules.splitSecond || q === caster) return false;
+  if (d.forge && d.forge.R.some(R => R.Event === 'Counter' && /Card\.Self|^Self$/.test(R.ValidCard || '') && R.Layer === 'CantHappen')) return false;
+  if (FR && FR.replace('Counter', { card }).cancel) return false;
+  const counters = q.hand.filter(c => counterFor(c, card, q) && canCast(q, c, false));
+  if (!counters.length) return false;
+  const sum = spellEffects(d);
+  const hitsMe = (card.targets || []).some(t => t === q || (t.uid && findPerm(t.uid)?.ctrl === q.i && threat(findPerm(t.uid)) > 8));
+  const scary = d.mv >= 5 || caster.cmdNames.includes(card.name) || sum.some(e => (e.t === 'destroy' || e.t === 'exile') && e.all) || sum.some(e => e.t === 'tutor') || hitsMe;
+  if (!(scary && (caster === archenemy(q) || d.mv >= 6 || hitsMe))) return false;
+  await cast(q, counters[0], false);
+  if (!card.countered){
+    // a counter without a Forge script: counter it directly
+    const use = counters[0]; if (q.gy.includes(use) || !q.hand.includes(use)){ card.countered = true; log(`🛑 ${q.name} counters ${d.name} with ${nm(use.name)}`, q.i); event('countered', { card, player: caster }); }
+  }
+  return true;
+}
+// after blockers: pump a creature so it wins (or survives) its fight
+async function botCombatTricks(q){
+  const fights = [];
+  for (const m of q.bf){ if (!isCreature(m)) continue;
+    if (m.attacking != null || (UI.blk || []).some(b => b.b === m.uid)){
+      const foes = m.attacking != null ? (UI.blk || []).filter(b => b.a === m.uid).map(b => findPerm(b.b)).filter(Boolean) : (UI.blk || []).filter(b => b.b === m.uid).map(b => findPerm(b.a)).filter(Boolean);
+      if (!foes.length) continue;
+      const incoming = foes.reduce((a, f) => a + Math.max(0, stats(f).p), 0), st = stats(m);
+      fights.push({ m, dies: incoming >= st.t - (m.dmg || 0), kills: foes.some(f => st.p >= stats(f).t - (f.dmg || 0)) });
+    } }
+  const want = fights.filter(f => f.dies || !f.kills).sort((a, b) => threat(b.m) - threat(a.m))[0];
+  if (!want) return;
+  for (const c of q.hand.slice()){
+    const cd = def(c.name), eff = spellEffects(cd); if (!flashOK(q, c) || cd.land || !canCast(q, c, false)) continue;
+    if (eff.some(e => e.t === 'pump') || /gets \+\d+\/\+\d+|indestructible/i.test(cd.text || '')){ G.aiHint = want.m.uid; try { await cast(q, c, false); } finally { G.aiHint = null; } return; }
+  }
+}
+// put an ability on the stack, let everyone respond, then resolve it
+async function stackAbility(p, m, sa, ctx, what){
+  const obj = { uid: uid(), name: m.name, ability: true, caster: p.i };
+  if (FR && !(await FR.pretarget(sa, ctx))){ log(`${nm(m.name)}'s ability is countered (ward)`, p.i); return; }
+  obj.targets = ctx.pre ? [...ctx.pre.values()].flat() : [];
+  (G.stack ||= []).push(obj); draw_();
+  await priorityRound(p, obj, what);
+  G.stack = (G.stack || []).filter(o => o !== obj);
+  if (obj.countered){ log(`${nm(m.name)}'s ability is countered`, p.i); return; }
+  if (FR && FR.fizzles(ctx)){ log(`${nm(m.name)}'s ability does nothing (its targets are gone)`, p.i); return; }
+  await FR.run(sa, ctx);
 }
 // can this player do anything at instant speed right now?
 function canRespond(q){
