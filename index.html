@@ -1560,12 +1560,12 @@ function drawColl(){
   let rows = Object.entries(src).map(([n, q]) => ({ n, q, c: info(n) }));
   { const unset = n => (S.coll[n] || 0) > sumV(S.vers[n]);
     // cards that are also printed under another name, where none of your copies is saved as that printing
-    const alt = n => otherNames(n).length && !Object.keys(S.vers[n] || {}).some(k => flavorOf(n, k));
+    const alt = n => otherNames(n).length && !(S.altOk || {})[n] && !Object.keys(S.vers[n] || {}).some(k => flavorOf(n, k));
     const nUnset = rows.filter(r => unset(r.n)).length, nAlt = rows.filter(r => alt(r.n)).length;
     if (collTab === 'unset' && !nUnset || collTab === 'alt' && !nAlt) collTab = 'all';
     $('collTabs').innerHTML = `<button class="chip ${collTab === 'all' ? 'on' : ''}" data-tab="all">All cards</button><button class="chip ${collTab === 'unset' ? 'on' : ''}" data-tab="unset">No version set · ${nUnset}</button>${nAlt ? `<button class="chip ${collTab === 'alt' ? 'on' : ''}" data-tab="alt">Has another name · ${nAlt}</button>` : ''}`;
     if (collTab === 'unset'){ rows = rows.filter(r => unset(r.n)); for (const r of rows) r.note = `${(S.coll[r.n] || 0) - sumV(S.vers[r.n])} with no version — tap to set`; }
-    if (collTab === 'alt'){ rows = rows.filter(r => alt(r.n)); for (const r of rows) r.note = `Also printed as ${otherNames(r.n).join(', ')} — is yours one of these?`; } }
+    if (collTab === 'alt'){ rows = rows.filter(r => alt(r.n)); for (const r of rows){ r.note = `Also printed as ${otherNames(r.n).join(', ')} — is yours one of these?`; r.altBtn = true; } } }
   if (f) rows = rows.filter(r => norm((r.c.shown || r.n) + ' ' + r.n + ' ' + r.c.type).includes(f));
   for (const r of rows) r.s = r.c.shown || r.n;
   if (collColor.size) rows = rows.filter(r => { const ci = r.c.ci.length ? r.c.ci : ['C']; return [...collColor].every(c => ci.includes(c)); });
@@ -1581,7 +1581,7 @@ function drawColl(){
   const rowHtml = r => `
     <div class="crow ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}">
       ${thumb(r.c)}
-      <div class="t" data-act="open"><b>${esc(r.c.shown || r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span>${r.note ? `<span class="small" style="display:block;color:var(--accent)">${esc(r.note)}</span>` : ''}</div>
+      <div class="t" data-act="open"><b>${esc(r.c.shown || r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span>${r.note ? `<span class="small" style="display:block;color:var(--accent)">${esc(r.note)}</span>` : ''}${r.altBtn ? `<button class="sm" data-act="altok" style="margin-top:6px">Mine's the regular one</button>` : ''}</div>
       <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>
     </div>`;
   const gridHtml = r => `<button class="gc ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}" data-act="open">${r.c.img || r.c.sm ? `<img src="${esc(r.c.sm || r.c.img)}" alt="${esc(r.c.shown || r.n)}" loading="lazy">` : `<div class="ph">${esc(r.c.shown || r.n)}</div>`}${r.q > 1 ? `<span class="q">×${r.q}</span>` : ''}</button>`;
@@ -1638,6 +1638,7 @@ function addSelToDeck(names){
     put(d, wantCmd); }); };
 }
 $('collList').onclick = e => {
+  { const b = e.target.closest('[data-act="altok"]'); if (b){ const n = b.closest('.crow').dataset.n; (S.altOk ||= {})[n] = true; save(); render(); toast(`${n} — kept as the regular version`); return; } }
   if (selOn){ const r = e.target.closest('.crow,.gc'); if (r){ const n = r.dataset.n; SEL.has(n) ? SEL.delete(n) : SEL.add(n); selDraw(); } return; }
   const row = e.target.closest('.crow,.gc'), act = e.target.closest('[data-act]')?.dataset.act; if (!row || !act) return;
   const n = row.dataset.n, b = curBinder();
