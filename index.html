@@ -251,7 +251,7 @@ section.view.on{display:block}
     </div>
     <div class="row" style="margin-top:8px">
       <input type="search" id="collFilter" placeholder="Search your cards…" class="grow">
-      <button class="sm" id="collFiltBtn" aria-label="Filters">Filters</button>
+      <button class="sm" id="collFiltBtn" aria-label="Filters">Filters</button><button class="sm" id="collSelBtn">Select</button>
     </div>
     <div id="collFilters" class="hide">
       <div class="chips" id="collColors"></div>
@@ -277,6 +277,9 @@ section.view.on{display:block}
 <style>
 .deckTile{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
 .deckTile:first-child{border-top:0}
+#selBar{position:fixed;left:8px;right:8px;bottom:calc(var(--safe-b, 0px) + 70px);z-index:30;display:flex;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:8px 10px}
+#selBar #selN{flex:1;font-weight:600}
+.crow.sel,.gc.sel{outline:2px solid var(--accent);outline-offset:-2px;background:rgba(90,255,120,.08)}
 .dSwipe{position:relative;overflow:hidden;border-top:1px solid var(--line)}.dSwipe:first-child{border-top:0}
 .dSwipe .deckTile{position:relative;z-index:1;background:var(--panel);border-top:0;transition:transform .18s;touch-action:pan-y}
 .dSwipe.drag .deckTile{transition:none}
@@ -403,6 +406,7 @@ section.view.on{display:block}
 #toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 80px);transform:translateX(-50%) translateY(20px);opacity:0;z-index:40;background:#fff;color:#14121f;font-weight:600;padding:10px 16px;border-radius:12px;transition:all .2s;pointer-events:none;max-width:90vw;text-align:center}
 #toast.on{opacity:1;transform:translateX(-50%)}
 </style>
+<div id="selBar" class="hide"><span id="selN">0 selected</span><button class="sm ghost" id="selAll">All shown</button><button class="sm ghost" id="selX">Cancel</button><button class="sm pri" id="selGo">Add to deck</button></div>
 <div id="sheetBg"></div>
 <div id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><button id="sheetX" aria-label="Close">✕</button><div id="sheetBody"></div></div>
 <div id="toast"></div>
@@ -702,7 +706,7 @@ const thumb = c => c.art ? `<img src="${esc(c.art)}" alt="" loading="lazy">` : `
    ===================================================================== */
 let view = 'scan', openDeckId = null;
 function go(v){
-  view = v;
+  view = v; if (v !== 'coll' && typeof selOn !== 'undefined' && selOn){ selOn = false; SEL.clear(); selDraw(); }
   document.querySelectorAll('section.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'deck' && b.dataset.v === 'decks')));
   if (v !== 'scan') stopCam();
@@ -1480,7 +1484,7 @@ function drawColl(){
   if (rows.length) collMorePage();
 }
 const COLL_PAGE = { rows: [], n: 0, size: 80 };
-function collMorePage(){
+function collMorePage(){ setTimeout(() => { if (selOn) selDraw(); }, 0);
   const P0 = COLL_PAGE, list = $('collList'); if (!P0.rows.length) return;
   const start = P0.n, end = Math.min(P0.rows.length, start + P0.size);
   const counts = {}; if (P0.group) for (const x of P0.rows){ const g = P0.group(x); counts[g] = (counts[g] || 0) + 1; }
@@ -1497,7 +1501,36 @@ function collMorePage(){
 }
 // load the next page when the end of the list comes into view
 new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && view === 'coll' && COLL_PAGE.n < COLL_PAGE.rows.length) collMorePage(); }, { rootMargin: '600px' }).observe($('collMoreRows'));
+const SEL = new Set(); let selOn = false;
+function selDraw(){ $('selBar').classList.toggle('hide', !selOn); $('selN').textContent = `${SEL.size} selected`; $('collSelBtn').textContent = selOn ? 'Done' : 'Select';
+  document.querySelectorAll('#collList .crow,#collList .gc').forEach(r => r.classList.toggle('sel', SEL.has(r.dataset.n))); }
+$('collSelBtn').onclick = () => { selOn = !selOn; if (!selOn) SEL.clear(); selDraw(); };
+$('selX').onclick = () => { selOn = false; SEL.clear(); selDraw(); };
+$('selAll').onclick = () => { for (const r of COLL_PAGE.rows) SEL.add(r.n); selDraw(); };
+$('selGo').onclick = () => { if (!SEL.size) return toast('Tap cards to select them'); addSelToDeck([...SEL]); };
+function addSelToDeck(names){
+  const opts = S.decks.map(d => `<button class="dPick" data-id="${esc(d.id)}" style="text-align:left">${esc(d.name)} <span class="small dim">· ${d.cmd.length + total(d.cards)}/100</span></button>`).join('');
+  sheet(`<h2>Add ${names.length} card${names.length === 1 ? '' : 's'} to…</h2><div style="display:grid;gap:8px">${opts}<button id="dPickNew" class="pri">+ New deck</button></div>
+    <label class="toggle" style="margin-top:10px"><input type="checkbox" id="dPickCmd"> Make the first selected card the commander (if it can be)</label>`);
+  const put = (d, wantCmd = $('dPickCmd')?.checked) => {
+    let k = 0;
+    names.forEach((n, i) => {
+      if (d.cmd.includes(n) || d.cards[n]) return;
+      const key = topKey(S.vers[n]), v = key ? vparse(key) : null;
+      if (i === 0 && wantCmd && info(n).canCmd && d.cmd.length < 2){ d.cmd.push(n); if (v){ d.ver ||= {}; d.ver[n] = v; } }
+      else addTo(d.id, n, 1, v);
+      k++;
+    });
+    save(); closeSheet(); selOn = false; SEL.clear(); selDraw(); render();
+    toast(`Added ${k} to ${d.name}${names.length - k ? ` · ${names.length - k} already in it` : ''}`);
+  };
+  $('sheetBody').querySelectorAll('.dPick').forEach(b => b.onclick = () => put(deckById(b.dataset.id)));
+  $('dPickNew').onclick = () => { const wantCmd = $('dPickCmd')?.checked; promptSheet('New deck', 'Deck name', '', name => {
+    const d = { id: 'd' + Date.now().toString(36), name: name || 'Untitled deck', cmd: [], cards: {}, created: Date.now() }; S.decks.push(d);
+    put(d, wantCmd); }); };
+}
 $('collList').onclick = e => {
+  if (selOn){ const r = e.target.closest('.crow,.gc'); if (r){ const n = r.dataset.n; SEL.has(n) ? SEL.delete(n) : SEL.add(n); selDraw(); } return; }
   const row = e.target.closest('.crow,.gc'), act = e.target.closest('[data-act]')?.dataset.act; if (!row || !act) return;
   const n = row.dataset.n, b = curBinder();
   if (b){
