@@ -277,6 +277,7 @@ section.view.on{display:block}
 <style>
 .deckTile{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
 .deckTile:first-child{border-top:0}
+#nameBox{cursor:pointer;pointer-events:auto;z-index:6}#nameBox.tapAdd::after{content:"Tap to add another";position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:6px;white-space:nowrap;font:600 12px Inter,sans-serif;background:var(--accent);color:#000;padding:3px 8px;border-radius:8px}
 #selBar{position:fixed;left:8px;right:8px;bottom:calc(var(--safe-b, 0px) + 70px);z-index:30;display:flex;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:8px 10px}
 #selBar #selN{flex:1;font-weight:600}
 .crow.sel,.gc.sel{outline:2px solid var(--accent);outline-offset:-2px;background:rgba(90,255,120,.08)}
@@ -1145,6 +1146,7 @@ async function scanLoop(){
 }
 
 const RECENT = [];
+$('nameBox').addEventListener('click', () => { const n = lastRead.name; if (!n || paused) return; lastAdded = { name:n, seen:Date.now() }; $('nameBox').classList.remove('tapAdd'); ding(); openConfirm(n); });
 function handleRead({ text, matches }, grab){
   { const seen = new Set(); matches = matches.map(m => ALIAS[m.name] ? Object.assign({}, m, { name: hintFor(m.name), flavor: m.name }) : m).filter(m => !seen.has(m.name) && seen.add(m.name)); }
   const top = matches[0];
@@ -1169,8 +1171,9 @@ function handleRead({ text, matches }, grab){
   $('nameBox').classList.add('hit');
   if (S.bulk && !String(S.target).startsWith('chk:')){ bulkHit(top, matches, grab); return; }
   const now = Date.now();
-  if (top.name === lastAdded.name && now - lastAdded.seen < 3000){ lastAdded.seen = now; return; }   // same card still in view
-  lastAdded = { name:top.name, seen:now };
+  // same card still sitting in view: don't add it again — but once it left the view (a gap), a second copy counts
+  if (top.name === lastAdded.name && !BULK.gap && now - lastAdded.seen < 3000){ lastAdded.seen = now; $('nameBox').classList.add('tapAdd'); return; }
+  lastAdded = { name:top.name, seen:now }; BULK.gap = false; $('nameBox').classList.remove('tapAdd');
   if (String(S.target).startsWith('chk:')){ checklistHit(top.name); return; }
   const strong = top.score >= .9;
   const alts = matches.slice(1).filter(m => m.score > .5).map(m => m.name);
