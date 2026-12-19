@@ -796,6 +796,12 @@ function printings(name, want = false){
     const out = [];
     let url = API + '/cards/search?' + new URLSearchParams({ q:`!"${name}"`, unique:'prints', order:'released', dir:'desc', include_extras:'true', include_variations:'true' });
     try {
+      // names with quote marks (Dr. Leonard "Bones" McCoy) break the search: look the card up exactly, then list its printings
+      if (/"/.test(name)){
+        const r0 = await fetch(API + '/cards/named?' + new URLSearchParams({ exact: name }));
+        const j0 = r0.ok ? await r0.json() : null;
+        url = j0?.oracle_id ? API + '/cards/search?' + new URLSearchParams({ q:`oracleid:${j0.oracle_id}`, unique:'prints', order:'released', dir:'desc', include_extras:'true', include_variations:'true' }) : null;
+      }
       while (url){
         const r = await fetch(url); if (!r.ok) break;
         const j = await r.json();
