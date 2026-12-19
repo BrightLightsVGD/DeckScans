@@ -457,7 +457,7 @@ const TR = (() => { let buf = []; try { buf = JSON.parse(localStorage.getItem('d
   const put = m => { buf.push(`${(performance.now() / 1000).toFixed(1)}s ${m}`); if (buf.length > 40) buf.shift(); try { localStorage.setItem('ds_trace', JSON.stringify(buf)); } catch {} };
   return { prev, put };
 })();
-let trBeat = 0; setInterval(() => { trBeat++; if (trBeat % 4 === 0) TR.put('· alive'); }, 500);
+let trBeat = 0; setInterval(() => { trBeat++; TR.put('· alive'); }, 5000);
 document.addEventListener('visibilitychange', () => TR.put(document.hidden ? 'app hidden' : 'app shown'));
 document.addEventListener('touchstart', e => { const t = e.target; TR.put(`touch ${t.tagName.toLowerCase()}${t.id ? '#' + t.id : ''}${t.className && typeof t.className === 'string' ? '.' + t.className.split(' ').slice(0, 2).join('.') : ''}`); }, { capture:true, passive:true });
 document.addEventListener('click', e => { const t = e.target; TR.put(`click ${t.tagName.toLowerCase()}${t.id ? '#' + t.id : ''}`); }, true);
@@ -484,7 +484,7 @@ let S = store.get('ds_state', null) || { coll:{}, vers:{}, decks:[], target:'col
 function applyTheme(){ document.body.classList.toggle('pipboy', (S.theme || 'pip') === 'pip'); document.body.classList.toggle('pipArt', (S.theme || 'pip') === 'pip' && !!S.pipArt); document.querySelector('meta[name="theme-color"]')?.setAttribute('content', (S.theme || 'pip') === 'pip' ? '#010a04' : '#14121f'); }
 applyTheme();
 setTimeout(() => { const p = TR.prev, ts = p.map(l => parseFloat(l)); let gap = 0; for (let i = 1; i < ts.length; i++) if (!/app (shown|hidden)/.test(p[i]) && !/app hidden/.test(p[i - 1])) gap = Math.max(gap, ts[i] - ts[i - 1]);
-  if (p.length && p.some(l => /touch|click/.test(l)) && (gap > 3 || !/app hidden/.test(p[p.length - 1] || ''))){
+  if (p.length && p.some(l => /touch|click/.test(l)) && (gap > 12 || !/app hidden/.test(p[p.length - 1] || ''))){
   sheet(`<h2>Last time the app stopped</h2><p class="small dim">Screenshot this and send it to me — it shows the last things the app did before it locked.</p><pre style="white-space:pre-wrap;font-size:11px;line-height:1.35;user-select:text;-webkit-user-select:text">${esc(p.slice(-30).join('\n'))}</pre><button class="pri" style="width:100%" onclick="closeSheet()">Close</button>`); } }, 1500);
 S.coll ||= {}; S.decks ||= []; S.vers ||= {}; S.binders ||= []; S.collView ||= 'all';
 if (S.v !== 2){ S.autoAdd = false; S.v = 2; }   // confirm screen is the default now
@@ -894,7 +894,7 @@ function getWorker(){
   workerReady = (async () => {
     if (!window.Tesseract) throw new Error('The text reader did not load. Check your internet connection.');
     const w = await Tesseract.createWorker('eng', 1, window.TESS_OPTS || {});
-    await w.setParameters({ tessedit_pageseg_mode:'7', tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ,'-", preserve_interword_spaces:'1' });
+    await w.setParameters({ tessedit_pageseg_mode:'7', tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ,'-!?.:&", preserve_interword_spaces:'1' });
     return w;
   })();
   workerReady.catch(() => { workerReady = null; });
@@ -1010,7 +1010,7 @@ function cropName(src, sw, sh, box, dispW, dispH, keepW = .80, mode = 0){
 // Part of the card, given in card fractions (0–1)
 const cardPart = (card, x0, y0, x1, y1) => ({ x: card.x + card.w * x0, y: card.y + card.h * y0, w: card.w * (x1 - x0), h: card.h * (y1 - y0) });
 
-const cleanText = t => String(t).replace(/[^A-Za-z ,'\-]+/g, ' ').replace(/\s+/g, ' ').trim();
+const cleanText = t => String(t).replace(/[^A-Za-z ,'\-!?.:&]+/g, ' ').replace(/\s+/g, ' ').trim();
 // Match OCR text, also trying it without the junk the mana symbols leave at the end ("Sol Ring oO")
 // word -> names containing it (built once), for fancy fonts where only some words read cleanly
 let WORDIDX = null;
@@ -1038,7 +1038,7 @@ function lengthOK(read, name){
   return b > 0 && a / b >= .75 && a / b <= 1.3;
 }
 async function readCanvas(canvas){
-  if (canvas.blank) return { text:'', matches:[] };
+  if (canvas.blank) return { text:'', matches:[], blank:true };
   const w = await getWorker();
   const { data } = await w.recognize(canvas);
   const text = cleanText(data.text);
@@ -1138,6 +1138,7 @@ async function detectVersion(name, frame, card){
 
 /* ---------- Live loop ---------- */
 async function scanLoop(){
+  idleSince = Date.now();
   while (loopOn){
     const v = $('video');
     if (!busy && !paused && v.videoWidth){
@@ -1148,6 +1149,9 @@ async function scanLoop(){
         const r = await readCanvas(cropName(v, v.videoWidth, v.videoHeight, gd.name, W, H, .80, scanMode));
         // name won't lock (showcase fonts, glare)? read the set + number at the bottom left instead
         const good = r.matches[0]?.score >= .78;
+        lastBlank = !!r.blank;
+        if (!r.blank) idleSince = Date.now();
+        else if (Date.now() - idleSince > 60000){ stopCam(); setStatus('Camera paused to save battery — tap Start camera to keep scanning'); toast('Camera paused to save battery'); }
         if (good) colMiss = 0; else colMiss ||= Date.now();
         if (!good && colMiss && Date.now() - colMiss > 1200 && Date.now() - colLast > 1400 && !paused){
           colLast = Date.now();
@@ -1165,11 +1169,11 @@ async function scanLoop(){
       } catch (e){ console.warn(e); }
       busy = false;
     }
-    await sleep(60);
+    await sleep(paused ? 300 : lastBlank ? 350 : 60);   // fast only while a card is in the box
   }
 }
 
-const RECENT = []; let colMiss = 0, colLast = 0; const COLSEEN = new Map();
+const RECENT = []; let colMiss = 0, colLast = 0, lastBlank = false, idleSince = Date.now(); const COLSEEN = new Map();
 // does a looked-up name share a word with what the name bar read? (stops a misread number adding the wrong card)
 function nameAgrees(nm, read){
   const a = norm(read || '').split(/\s+/).filter(w => w.length >= 3), b = norm(nm.split(' // ')[0]).split(/\s+/).filter(w => w.length >= 3);
