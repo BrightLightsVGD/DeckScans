@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>DeckScans</title>
 <meta name="description" content="Scan your Magic: The Gathering cards with your phone camera, track your collection and build Commander decks.">
 <meta name="theme-color" content="#14121f">
@@ -16,6 +16,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
+html,body{touch-action:manipulation}
+img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#bigCard{position:fixed;inset:0;z-index:60;background:rgba(5,4,10,.88);display:flex;align-items:center;justify-content:center;padding:16px}
+#bigCard img{max-width:94%;max-height:90%;border-radius:4.5%;box-shadow:0 10px 40px #000}
+.aiPart{display:flex;gap:8px;align-items:center;margin:6px 0}
+.aiPart span{flex:1;font-size:13px;color:var(--dim)}
 .crow.illegal{background:rgba(255,77,77,.13);box-shadow:inset 3px 0 0 #ff4d4d}
 .crow.illegal b{color:#ff8a8a}
 .illegalTag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;background:#ff4d4d;color:#fff;font:700 10px Inter,system-ui;vertical-align:middle}
@@ -212,7 +218,7 @@ section.view.on{display:block}
         <option value="qty">Sort: quantity</option>
         <option value="type">Sort: type</option>
       </select>
-      <button class="sm" id="collMore">Export / backup</button>
+      <button class="sm" id="collAI">Ask an AI</button><button class="sm" id="collMore">Export / backup</button>
     </div>
     <button id="landArt" style="width:100%;margin-top:8px">Basic land art — pick the ones you own</button>
   </div>
@@ -1235,6 +1241,7 @@ $('binderBtn').onclick = () => {
   $('bDel').onclick = () => confirmSheet('Delete binder?', `“${b.name}” goes away. The cards stay in your collection.`, 'Delete', () => { S.binders = S.binders.filter(x => x !== b); S.collView = 'all'; save(); render(); });
 };
 $('collMore').onclick = () => collExportSheet();
+$('collAI').onclick = () => aiSheet();
 
 /* =====================================================================
    DECKS
@@ -1750,6 +1757,126 @@ function deckMenu(d){
 }
 
 /* ---------- Collection export + backup ---------- */
+
+/* ---------- long-press any card picture to see it big ---------- */
+(() => {
+  let lp = null, swallow = false;
+  const big = src => {
+    const url = String(src).replace(/\/(small|normal|art_crop|border_crop)\//, '/large/');
+    document.getElementById('bigCard')?.remove();
+    const d = document.createElement('div'); d.id = 'bigCard';
+    const im = document.createElement('img'); im.alt = ''; im.src = url; im.onerror = () => { im.onerror = null; im.src = src; };
+    d.appendChild(im); d.onclick = () => d.remove();
+    document.body.appendChild(d);
+  };
+  document.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    const im = e.target.closest('img') || e.target.closest('.pc,.crow,.cmdCard,.vp')?.querySelector('img');
+    if (!im || !im.src || im.closest('#bigCard')) return;
+    const t = e.touches[0];
+    lp = { x: t.clientX, y: t.clientY, timer: setTimeout(() => { if (!lp) return; lp.fired = true; swallow = true; navigator.vibrate?.(12); big(im.currentSrc || im.src); }, 450) };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => { if (!lp) return; const t = e.touches[0]; if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10){ clearTimeout(lp.timer); lp = null; } }, { passive: true });
+  document.addEventListener('touchend', e => { if (!lp) return; clearTimeout(lp.timer); if (lp.fired) e.preventDefault(); lp = null; setTimeout(() => { swallow = false; }, 600); }, { passive: false });
+  document.addEventListener('click', e => { if (swallow){ swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener('contextmenu', e => { if (e.target.closest('img')) e.preventDefault(); });
+})();
+
+/* ---------- Ask an AI: build text from the parts you choose, split into pieces ---------- */
+const AI_ASKS = [
+  ['build', 'Build a deck from my cards', 'Build me a 100-card Commander deck using only cards from my collection above (basic lands are fine to add). Pick a commander I own unless I name one. Reply with the decklist as lines like "1 Card Name", commander first, so I can paste it into my deck app.'],
+  ['upgrade', 'Upgrade my deck', 'Look at my deck above and suggest swaps using cards from my collection above. For each swap say what comes out, what goes in, and why. End with the full updated decklist as "1 Card Name" lines.'],
+  ['cmdrs', 'Which commanders can I build?', 'Which commanders in my collection could I build a strong deck around with the cards I own? Rank the top 5 with a short reason each.'],
+  ['review', 'Review my deck', 'Review my Commander deck above: mana curve, ramp, card draw, removal, win conditions, and weak cards. Keep it practical.'],
+  ['custom', 'My own question', ''],
+];
+function aiSheet(){
+  const st = aiSheet.st ||= { coll: true, colors: new Set(), types: new Set(), binder: '', vers: false, decks: new Set(), ask: 'build', q: '', size: 12000, cmdr: '' };
+  const TYPES = ['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Land', 'Legendary'];
+  const COLS = [['W', 'White'], ['U', 'Blue'], ['B', 'Black'], ['R', 'Red'], ['G', 'Green'], ['C', 'Colorless']];
+  const collRows = () => {
+    const b = st.binder ? binderById(st.binder) : null;
+    const src = b ? b.cards : S.coll;
+    return Object.keys(src).sort().filter(n => {
+      const c = info(n);
+      if (st.colors.size){ const ci = c.ci?.length ? c.ci : ['C']; if (!ci.some(x => st.colors.has(x))) return false; }
+      if (st.types.size && ![...st.types].some(t => new RegExp('\\b' + t + '\\b').test(c.type || ''))) return false;
+      return true;
+    }).map(n => {
+      const q = src[n];
+      if (!st.vers) return `${q} ${n}`;
+      const vs = S.vers[n] || {};
+      const parts = Object.entries(vs).map(([k, c]) => { const v = vparse(k); return `${c}x ${v.set.toUpperCase()} #${v.cn}${v.fin !== 'nonfoil' ? ' ' + v.fin : ''}`; });
+      return `${q} ${n}${parts.length ? ` [${parts.join(', ')}]` : ''}`;
+    });
+  };
+  const build = () => {
+    const ask = AI_ASKS.find(a => a[0] === st.ask);
+    let question = st.ask === 'custom' ? st.q.trim() : ask[2];
+    if (st.cmdr.trim() && st.ask === 'build') question += ` Use ${st.cmdr.trim()} as the commander.`;
+    if (st.ask !== 'custom' && st.q.trim()) question += ' ' + st.q.trim();
+    const blocks = [];
+    if (st.coll){
+      const rows = collRows();
+      const label = [st.binder ? `binder "${binderById(st.binder)?.name}"` : 'collection', st.colors.size ? [...st.colors].join('') + ' cards' : '', st.types.size ? [...st.types].join('/') : ''].filter(Boolean).join(', ');
+      blocks.push({ title: `MY ${label.toUpperCase()} (${rows.length} different cards)`, lines: rows });
+    }
+    for (const id of st.decks){
+      const d = deckById(id); if (!d) continue;
+      blocks.push({ title: `MY DECK "${d.name}"`, lines: [...d.cmd.map(c => `1 ${c} (commander)`), ...Object.entries(d.cards).sort((a, b) => a[0].localeCompare(b[0])).map(([n, q]) => `${q} ${n}`)] });
+    }
+    // split into pieces that fit in one message each
+    const lines = []; for (const b of blocks) lines.push('', `=== ${b.title} ===`, ...b.lines);
+    const max = st.size || Infinity, pieces = []; let cur = [], len = 0;
+    for (const l of lines){ if (len + l.length + 1 > max - 500 && cur.length){ pieces.push(cur); cur = []; len = 0; } cur.push(l); len += l.length + 1; }
+    if (cur.length || !pieces.length) pieces.push(cur);
+    const n = pieces.length;
+    return pieces.map((p, i) => {
+      const head = n > 1 ? `[Part ${i + 1} of ${n}] ${i < n - 1 ? 'This is only part of my Magic: The Gathering data. Just reply "got it" and wait for the next part before answering.' : 'This is the last part. Now answer the question below using all the parts.'}` : 'Here is my Magic: The Gathering (Commander) data.';
+      return [head, ...p, ...(i === n - 1 ? ['', `QUESTION: ${question || '(ask me what I want to know)'}`] : [])].join('\n').trim();
+    });
+  };
+  const draw = () => {
+    const parts = build(), total = parts.reduce((a, p) => a + p.length, 0);
+    sheet(`<h2>Ask an AI</h2><p class="small dim" style="margin-top:0">Choose what to send, then copy each part into Claude or ChatGPT. Nothing is sent from this app.</p>
+      <h4>Question</h4><div class="chips">${AI_ASKS.map(a => `<button class="chip ${st.ask === a[0] ? 'on' : ''}" data-ask="${a[0]}">${esc(a[1])}</button>`).join('')}</div>
+      ${st.ask === 'build' ? `<input id="aiCmdr" placeholder="Commander (optional)" value="${esc(st.cmdr)}" style="margin-top:6px">` : ''}
+      <textarea id="aiQ" placeholder="${st.ask === 'custom' ? 'Type your question' : 'Anything to add (optional)'}" style="min-height:60px;margin-top:6px">${esc(st.q)}</textarea>
+      <h4>Collection</h4><label class="toggle"><input type="checkbox" id="aiColl" ${st.coll ? 'checked' : ''}> Include cards from my collection</label>
+      ${st.coll ? `<select id="aiBinder" style="margin:6px 0"><option value="">Whole collection</option>${S.binders.map(b => `<option value="${esc(b.id)}" ${st.binder === b.id ? 'selected' : ''}>Binder: ${esc(b.name)}</option>`).join('')}</select>
+        <p class="small dim" style="margin:4px 0">Only these colors / types (none picked = all):</p>
+        <div class="chips">${COLS.map(([c, nm]) => `<button class="chip ${st.colors.has(c) ? 'on' : ''}" data-col="${c}">${nm}</button>`).join('')}</div>
+        <div class="chips" style="margin-top:4px">${TYPES.map(t => `<button class="chip ${st.types.has(t) ? 'on' : ''}" data-ty="${t}">${t}</button>`).join('')}</div>
+        <label class="toggle"><input type="checkbox" id="aiVers" ${st.vers ? 'checked' : ''}> Include set / versions</label>` : ''}
+      <h4>Decks</h4>${S.decks.length ? S.decks.map(d => `<label class="toggle"><input type="checkbox" data-deck="${esc(d.id)}" ${st.decks.has(d.id) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('') : '<p class="small dim">No decks yet</p>'}
+      <h4>Message size</h4><div class="chips">${[[6000, 'Small parts'], [12000, 'Medium'], [30000, 'Large'], [0, 'One message']].map(([v, l]) => `<button class="chip ${st.size === v ? 'on' : ''}" data-sz="${v}">${l}</button>`).join('')}</div>
+      <p class="small" style="margin:10px 0 4px">${parts.length} part${parts.length > 1 ? 's' : ''} · ${total.toLocaleString()} characters${parts.length > 1 ? ' — send them in order' : ''}</p>
+      ${parts.map((p, i) => `<div class="aiPart"><span>Part ${i + 1}${parts.length > 1 ? ` of ${parts.length}` : ''} · ${p.length.toLocaleString()} chars</span><button class="sm" data-view="${i}">View</button>${navigator.share ? `<button class="sm" data-share="${i}">Share</button>` : ''}<button class="sm pri" data-copy="${i}">Copy</button></div>`).join('')}
+      <p class="small dim" style="margin-top:10px">When the AI gives you a decklist, copy it and paste it into a new deck in Decks.</p>`);
+    const body = $('sheetBody');
+    body.onclick = async e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.ask){ st.ask = b.dataset.ask; return draw(); }
+      if (b.dataset.col){ st.colors.has(b.dataset.col) ? st.colors.delete(b.dataset.col) : st.colors.add(b.dataset.col); return draw(); }
+      if (b.dataset.ty){ st.types.has(b.dataset.ty) ? st.types.delete(b.dataset.ty) : st.types.add(b.dataset.ty); return draw(); }
+      if (b.dataset.sz != null){ st.size = +b.dataset.sz; return draw(); }
+      if (b.dataset.copy != null){ const t = build()[+b.dataset.copy]; try { await navigator.clipboard.writeText(t); toast(`Part ${+b.dataset.copy + 1} copied`); b.textContent = 'Copied ✓'; } catch { toast('Copy failed — tap View and copy by hand'); } return; }
+      if (b.dataset.share != null){ try { await navigator.share({ text: build()[+b.dataset.share] }); } catch {} return; }
+      if (b.dataset.view != null){ const t = build()[+b.dataset.view]; const box = document.createElement('textarea'); box.readOnly = true; box.value = t; box.style.minHeight = '180px'; b.closest('.aiPart').after(box); box.focus(); box.select(); return; }
+    };
+    body.onchange = e => {
+      const t = e.target;
+      if (t.id === 'aiColl'){ st.coll = t.checked; return draw(); }
+      if (t.id === 'aiVers'){ st.vers = t.checked; return draw(); }
+      if (t.id === 'aiBinder'){ st.binder = t.value; return draw(); }
+      if (t.dataset.deck){ t.checked ? st.decks.add(t.dataset.deck) : st.decks.delete(t.dataset.deck); return draw(); }
+      if (t.id === 'aiQ'){ st.q = t.value; return draw(); }
+      if (t.id === 'aiCmdr'){ st.cmdr = t.value; return draw(); }
+    };
+  };
+  sheet('<h2>Ask an AI</h2><p class="small dim">Loading your cards…</p>');
+  ensureCards(Object.keys(S.coll)).then(draw, draw);
+}
 function collExportSheet(){
   const list = Object.entries(S.coll).sort((a, b) => a[0].localeCompare(b[0]));
   // one row per version you own, plus a row for copies with no version set
