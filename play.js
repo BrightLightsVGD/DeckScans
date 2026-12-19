@@ -3117,7 +3117,8 @@ async function runGame(){
   forgeQueue.length = 0;
   G.active = 0; G.turn = 1;
   save();
-  while (!G.over){
+  const game = G;
+  while (G === game && !G.over){
     await new Promise(r => setTimeout(r, 0));   // never let a game lock up the page
     if (G.turn > 300){ G.over = true; log('Game called a draw after 300 turns', 0); draw_(); break; }
     if (P(G.active).skipTurns > 0){ P(G.active).skipTurns--; log(`${P(G.active).name} skips their turn`, G.active); }
@@ -3528,6 +3529,7 @@ function preconSelect(id, val){
 async function fillPrecon(id, current, onPick){
   const list = await precons();
   const sel = $(id), f = $(id + 'F');
+  if (!sel || !f) return;   // the screen changed while the list loaded
   const draw = () => {
     const q = (f.value || '').toLowerCase();
     const rows = list.map((d, i) => ({ d, i })).filter(x => !q || `${x.d.n} ${x.d.c.join(' ')} ${x.d.s} ${x.d.d}`.toLowerCase().includes(q));
@@ -3639,7 +3641,7 @@ function startGame(decks, autopilot){
   G.archenemy = setup.archenemy === 'me' ? 0 : setup.archenemy === 'bot' ? 1 + RNG.int(G.players.length - 1) : null;
   G.speed = DS.S().playSpeed || 450;
   drawGame();
-  runGame().catch(e => { console.error(e); log('⚠️ The engine hit an error: ' + e.message); G.over = true; draw_(); });
+  runGame().catch(e => { if (!G || G.ended) return; console.error(e); log('⚠️ The engine hit an error: ' + e.message); G.over = true; draw_(); });
 }
 function rebuildTokens(){
   // token defs are rebuilt from their names when a saved game loads
@@ -3651,7 +3653,8 @@ function rebuildTokens(){
 async function runFromSave(){
   // resume at the start of the saved player's turn
   try {
-    while (!G.over){
+    const game = G;
+    while (G === game && !G.over){
       try { await takeTurn(P(G.active)); } finally { G.ctl = null; G.viewAs = null; }
       if (G.over) break;
       { let n0 = 0; do { G.active = (G.active + 1) % G.players.length; } while (P(G.active).lost && ++n0 <= G.players.length); if (n0 > G.players.length){ G.over = true; log('🤝 Everyone has lost — the game is a draw', 0); } }
@@ -3838,16 +3841,33 @@ function oppSheet(q){
     ${q.ex.length ? `<h4>Exile</h4><div class="cards">${q.ex.filter(c => !c.faceDown).map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('')}</div>` : ''}`);
 }
 const myMain = () => G && !G.over && G.active === you().i && !G.autopilot && (G.phase === 'main1' || G.phase === 'main2') && UI.wait?.type === 'main';
+// stop the game right away (asks first)
+function endGameNow(){
+  DS.sheet(`<h2>End this game now?</h2><p class="small dim">The game stops and you go back to the setup screen. Nothing is saved from it.</p><div class="row"><button class="ghost grow" id="egNo">Keep playing</button><button class="danger grow" id="egYes">End game</button></div>`);
+  $('egNo').onclick = () => DS.closeSheet();
+  $('egYes').onclick = () => {
+    DS.closeSheet();
+    const g = G; if (!g) return;
+    g.over = true; g.ended = true; g.fast = true;
+    const w = UI.wait; UI.wait = null; UI.mode = null; UI.prompt = null; UI.spot = null; UI.atk = []; UI.blk = [];
+    try { w?.done?.(); } catch {}
+    G = null; localStorage.removeItem('ds_game');
+    document.body.classList.remove('rotPlay', 'tableOn'); document.querySelectorAll('svg.arrows,#bigCard').forEach(x => x.remove());
+    drawPlay(); DS.toast('Game ended');
+  };
+}
 function drawActions(){
   const bar = $('plAct'); if (!bar) return;
   if (G.over){ bar.innerHTML = `<button class="pri" id="plNew">${G.winner === 0 ? '🏆 You win! ' : ''}New game</button><button id="plLogB">Log</button>`; $('plNew').onclick = () => { G = null; localStorage.removeItem('ds_game'); drawPlay(); }; $('plLogB').onclick = logSheet; return; }
   const w = UI.wait;
-  if (!w){ bar.innerHTML = `<button class="pri" disabled>${G.autopilot ? 'Watching…' : 'Bots are playing…'}</button><button id="plSpeed">Speed: ${speedName()}</button>`; $('plSpeed').onclick = cycleSpeed; return; }
+  if (!w){ bar.innerHTML = `<button class="pri" disabled>${G.autopilot ? 'Watching…' : 'Bots are playing…'}</button><button id="plSpeed">Speed: ${speedName()}</button><button class="ghost" id="plEnd">⏹ End</button>`; $('plSpeed').onclick = cycleSpeed; $('plEnd').onclick = endGameNow; return; }
   if (w.type === 'main') bar.innerHTML = `<button class="pri" id="plNext">${G.phase === 'main1' ? 'Go to combat' : 'End turn'}</button>`;
   else if (w.type === 'attack') bar.innerHTML = `<button class="pri" id="plNext">${UI.mode.chosen.size ? `Attack ${esc(P(UI.mode.to).name)} with ${UI.mode.chosen.size}` : 'No attack'}</button><button id="plAll">All</button>`;
   else if (w.type === 'block') bar.innerHTML = `<button class="pri" id="plNext">${[...UI.mode.blocks.values()].some(l => l.length) ? 'Done blocking' : 'No blocks'}</button>`;
   else if (w.type === 'instant') bar.innerHTML = `<button class="pri" id="plNext">Pass</button>`;
   else bar.innerHTML = `<button class="pri" disabled>…</button>`;
+  bar.insertAdjacentHTML('beforeend', `<button class="ghost" id="plEnd" title="End game">⏹ End</button>`);
+  $('plEnd').onclick = endGameNow;
   const nx = $('plNext'); if (nx) nx.onclick = () => { const f = UI.wait?.done; if (f) f(); };
   const all = $('plAll'); if (all) all.onclick = () => { you().bf.filter(canAttack).forEach(m => UI.mode.chosen.add(m.uid)); drawGame(); };
 }
