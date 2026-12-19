@@ -730,8 +730,13 @@ function hookSearch(inputId, boxId, onPick){
    VERSIONS (printings) — every printing of a card, from Scryfall
    ===================================================================== */
 let PR = store.get('ds_prints', {});          // name -> [printing]
-function savePR(){
-  try { localStorage.setItem('ds_prints', JSON.stringify(PR)); }
+// writing the whole cache is slow, so batch it: at most one write every 2 seconds
+let prSaveT = 0;
+function savePR(){ clearTimeout(prSaveT); prSaveT = setTimeout(savePRNow, 2000); }
+document.addEventListener('visibilitychange', () => { if (document.hidden && prSaveT){ clearTimeout(prSaveT); savePRNow(); } });
+function savePRNow(){
+  prSaveT = 0;
+  try { localStorage.setItem('ds_prints', JSON.stringify(PR)); localStorage.setItem('ds_prints_t', JSON.stringify(PRT)); }
   catch {   // too big: keep only cards you actually have
     const keep = new Set([...Object.keys(S.coll), ...S.decks.flatMap(d => [...d.cmd, ...(d.companion ? [d.companion] : []), ...Object.keys(d.cards)])]);
     for (const k of Object.keys(PR)) if (!keep.has(k)) delete PR[k];
@@ -745,6 +750,7 @@ function trimPrint(c){
 }
 const prLoading = {};
 let PRT = store.get('ds_prints_t', {});   // name -> when its list was fetched
+{ const now = Date.now(); let ch = 0; for (const n of Object.keys(PR)) if (!PRT[n]){ PRT[n] = now; ch++; } if (ch) try { localStorage.setItem('ds_prints_t', JSON.stringify(PRT)); } catch {} }   // older lists start their 3-week clock now instead of all reloading at once
 let REALPRINTS = null;                    // real name -> reskin printings ([set, #]) from flavor.json
 function prStale(name, want){
   const L = PR[name]; if (!L) return false;
@@ -769,7 +775,7 @@ function printings(name, want = false){
         if (url) await sleep(110);
       }
     } catch (e){ console.warn('printings failed', e); }
-    if (out.length){ PR[name] = out; PRT[name] = Date.now(); savePR(); try { localStorage.setItem('ds_prints_t', JSON.stringify(PRT)); } catch {} OWNVIEW.delete(name); }
+    if (out.length){ PR[name] = out; PRT[name] = Date.now(); savePR(); OWNVIEW.delete(name); }
     delete prLoading[name];
     return out;
   })();
