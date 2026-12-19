@@ -621,12 +621,21 @@ function verImgs(n, k){
   const u = sz => `https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(cn)}?format=image&version=${sz}`;
   return { img: u('normal'), sm: u('small'), art: u('art_crop') };
 }
+// the name printed on the version you own (Spock, Completely Logical for that Bruvac)
+function flavorOf(n, k){
+  const [set, cn] = k.split('|');
+  const p = (typeof PR !== 'undefined' && PR[n] || []).find(x => x.set === set && x.cn === cn);
+  if (p?.fl) return p.fl;
+  for (const [fl, a] of Object.entries(ALIAS || {})) if (a.n === n && a.p.some(([st, c]) => st === set && c === cn)) return fl;
+  return '';
+}
+const shownName = n => info(n).shown || n;
 const info = n => {
   const base = baseInfo(n), k = ownedKey(n);
   if (!k) return base;
   const ck = `${k}|${base === CARDS[n] ? 1 : 0}|${(typeof PR !== 'undefined' && PR[n]?.length) || 0}`;
   const hit = OWNVIEW.get(n); if (hit && hit.ck === ck) return hit.v;
-  const v = Object.assign({}, base, verImgs(n, k)); OWNVIEW.set(n, { ck, v }); return v;
+  const v = Object.assign({}, base, verImgs(n, k), { shown: flavorOf(n, k) || n }); OWNVIEW.set(n, { ck, v }); return v;
 };
 // load the printing lists for owned versions in the background, a few at a time
 const VERQ = new Set(), VERTRIED = new Set(); let verBusy = false, verRender = 0;
@@ -1234,7 +1243,7 @@ hookSearch('scanSearch', 'scanSugg', n => openConfirm(n));
 
 /* ---------- Version picker (grid of every printing) ---------- */
 async function versionPicker(name, current, cb){
-  sheet(`<h2>${esc(name)}</h2><p class="small dim" id="vpMsg">Loading versions…</p><div id="vpGrid" class="vpGrid"></div>`);
+  sheet(`<h2>${esc(shownName(name))}</h2><p class="small dim" id="vpMsg">Loading versions…</p><div id="vpGrid" class="vpGrid"></div>`);
   const list = await printings(name);
   if (!$('vpGrid')) return;
   $('vpMsg').textContent = list.length ? `${list.length} version${list.length === 1 ? '' : 's'}. Tap yours, then pick the finish.` : 'Couldn\'t load versions — check your connection.';
@@ -1394,10 +1403,10 @@ function drawColl(){
   const rowHtml = r => `
     <div class="crow ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}">
       ${thumb(r.c)}
-      <div class="t" data-act="open"><b>${esc(r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span></div>
+      <div class="t" data-act="open"><b>${esc(r.c.shown || r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span></div>
       <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>
     </div>`;
-  const gridHtml = r => `<button class="gc ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}" data-act="open">${r.c.img || r.c.sm ? `<img src="${esc(r.c.sm || r.c.img)}" alt="${esc(r.n)}" loading="lazy">` : `<div class="ph">${esc(r.n)}</div>`}${r.q > 1 ? `<span class="q">×${r.q}</span>` : ''}</button>`;
+  const gridHtml = r => `<button class="gc ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}" data-act="open">${r.c.img || r.c.sm ? `<img src="${esc(r.c.sm || r.c.img)}" alt="${esc(r.c.shown || r.n)}" loading="lazy">` : `<div class="ph">${esc(r.c.shown || r.n)}</div>`}${r.q > 1 ? `<span class="q">×${r.q}</span>` : ''}</button>`;
   // big collections: draw a page of rows at a time, more as you scroll
   Object.assign(COLL_PAGE, { rows, n: 0, group, html: look === 'grid' ? gridHtml : rowHtml, look });
   $('collList').innerHTML = rows.length ? '' : `<p class="dim">${Object.keys(src).length ? 'No cards match that filter.' : b ? 'This binder is empty. Add cards by name above, scan into it, or open a card and put it in this binder.' : 'Your collection is empty. Scan some cards or add them by name above.'}</p>`;
@@ -1546,7 +1555,7 @@ function drawDeck(){
   $('dChkHideL').classList.toggle('hide', !chk);
   const { issues, count } = checkDeck(d);
   // commander slots
-  const slots = d.cmd.map(n => { const c = info(n); return `<div class="cmdCard ${d.got[n] ? 'pulled' : ''}" data-n="${esc(n)}">${c.img ? `<img src="${esc(c.img)}" alt="${esc(n)}">` : `<div class="ph">${esc(n)}</div>`}<small>${esc(n)}</small></div>`; });
+  const slots = d.cmd.map(n => { const c = info(n); return `<div class="cmdCard ${d.got[n] ? 'pulled' : ''}" data-n="${esc(n)}">${c.img ? `<img src="${esc(c.img)}" alt="${esc(n)}">` : `<div class="ph">${esc(c.shown || n)}</div>`}<small>${esc(c.shown || n)}</small></div>`; });
   if (d.companion){ const c = info(d.companion); slots.push(`<div class="cmdCard" data-comp="1" data-n="${esc(d.companion)}">${c.img ? `<img src="${esc(c.img)}" alt="${esc(d.companion)}">` : `<div class="ph">${esc(d.companion)}</div>`}<small>Companion</small></div>`); }
   if (d.cmd.length < 2) slots.push(`<div class="cmdCard" data-act="pickCmd"><div class="ph">${d.cmd.length ? '+ Partner / Background' : '+ Choose commander'}</div></div>`);
   $('dCmd').innerHTML = slots.join('');
@@ -1575,7 +1584,7 @@ function drawDeck(){
         : `<div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>`;
       const ill = isIllegal(r.c);
       return `<div class="crow ${bad.has(r.n) ? 'bad' : ''} ${ill ? 'illegal' : ''} ${chk && g >= r.q ? 'pulled' : ''}" data-n="${esc(r.n)}">${thumb(r.c)}
-        <div class="t" data-act="open"><b>${esc(r.n)}${ill ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}<span class="own ${have >= r.q ? 'y' : 'n'}">${have >= r.q ? 'owned' : 'need'}</span>${d.ver?.[r.n] ? vtag(d.ver[r.n]) : ''}</b><span>${esc(costText(r.c.cost))} ${esc(r.c.type)}</span></div>
+        <div class="t" data-act="open"><b>${esc(r.c.shown || r.n)}${ill ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}<span class="own ${have >= r.q ? 'y' : 'n'}">${have >= r.q ? 'owned' : 'need'}</span>${d.ver?.[r.n] ? vtag(d.ver[r.n]) : ''}</b><span>${esc(costText(r.c.cost))} ${esc(r.c.type)}</span></div>
         ${ctl}</div>`;
     }).join('') + '</div>';
   }).join('') : '<p class="dim">No cards yet. Add them by name, scan them in, or import a list from More.</p>';
@@ -1815,7 +1824,7 @@ function cardSheet(name, ctx, isCmd = false){
   const dv = d?.ver?.[name], dp = dv && findPrint(name, dv);
   const shown = dp?.img || (Object.keys(vs).length === 1 && findPrint(name, vparse(Object.keys(vs)[0]))?.img) || c.img;
   sheet(`${shown ? `<img class="bigCard" src="${esc(shown)}" alt="${esc(name)}">` : ''}
-    <h2>${esc(name)}</h2>
+    <h2>${esc(shownName(name))}</h2>${shownName(name) !== name ? `<p class="small dim" style="margin:-6px 0 6px">Plays as ${esc(name)}</p>` : ''}
     <div class="small dim">${esc(costText(c.cost))} · ${esc(c.type)} ${c.legal !== 'legal' ? `· <b style="color:var(--bad)">${c.legal === 'banned' ? 'Banned in Commander' : 'Not legal in Commander'}</b>` : ''}</div>
     ${c.text ? `<div class="oracle">${esc(c.text)}</div>` : ''}
     ${d ? `<h3 style="font:600 13px Inter;color:var(--dim);margin:14px 0 6px">In this deck</h3>
@@ -2206,7 +2215,7 @@ async function loadVersionArt(names){
   const need = [...new Set(names)].filter(n => S.vers[n] && Object.keys(S.vers[n]).length && !artFor(n));
   for (const n of need.slice(0, 120)) await printings(n);
 }
-window.DS = { addTo, openConfirm, isIllegal, companionIssues, artFor, loadVersionArt, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
+window.DS = { addTo, openConfirm, isIllegal, companionIssues, artFor, loadVersionArt, shown: shownName, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
   ensureCards, go, view: () => view, sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }

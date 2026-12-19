@@ -22,12 +22,17 @@ const DEF = {};
 const F = window.Forge;
 let FR = null;   // Forge runtime, made once the engine exists
 const KWMAP = { 'first strike':'first strike', 'double strike':'double strike' };
+// show the name printed on your version (e.g. Spock) — the rules still use the real name
+const NM = new Map();
+function showN(n){ if (!NM.has(n)) NM.set(n, DS.shown?.(n) || n); return NM.get(n); }
+function nmText(t){ for (const [a, b] of NM) if (a !== b && t.includes(a)) t = t.split(a).join(b); return t; }
 function def(name){
   if (DEF[name]) return DEF[name];
   if (String(name).startsWith('ftok:')) return forgeTokenDef(name);
   if (String(name).includes('§t:') || String(name).includes('§x:')) return textDef(name);
   if (String(name).includes('§d')) return roomDef(name);
   if (String(name).includes('§')) return backFaceDef(name);
+  showN(name);
   const c0 = DS.info(name), v = DS.artFor?.(name);
   const c = v ? Object.assign({}, c0, { img: v.img || c0.img, sm: v.sm || c0.sm, art: v.art || c0.art }) : c0;
   const C = F && F.get(name);
@@ -3638,6 +3643,7 @@ async function checkDecks(){
   rep.querySelector('p').textContent = 'Loading card scripts…';
   try { await F.load(names); } catch (e){ console.warn('forge load failed', e); }
   for (const k of Object.keys(DEF)) if (!k.startsWith('tok:') && !k.startsWith('ftok:')) delete DEF[k];
+  NM.clear();
   const missing = names.filter(n => !DS.CARDS()[n]);
   // cards that aren't legal in Commander can't be used: they're taken out of the deck for the game
   const blocked = [];
@@ -3722,7 +3728,7 @@ function draw_(){ if (drawQueued) return; drawQueued = true; requestAnimationFra
 const uiTick = (ms) => { draw_(); return G.autopilot && G.fast ? Promise.resolve() : sleep(ms ?? G.speed ?? 450); };
 function cardImg(name, cls = '', extra = ''){
   const d = def(name);
-  return d.sm ? `<img src="${esc(d.sm)}" alt="${esc(d.name)}" loading="lazy">` : `<div class="nm">${esc(d.name)}</div>`;
+  return d.sm ? `<img src="${esc(d.sm)}" alt="${esc(d.name)}" loading="lazy">` : `<div class="nm">${esc(showN(d.name))}</div>`;
 }
 function permHtml(m, extraCls = ''){
   const d = def(m.name), s = d.creature ? stats(m) : null;
@@ -3747,7 +3753,7 @@ function drawGame(){
       return `<button class="opp ${p.i === G.active ? 'act' : ''} ${p.lost ? 'dead' : ''} ${atkSet && UI.mode.to === p.i ? 'sel' : ''}" data-p="${p.i}">${cd?.art ? `<img src="${esc(cd.art)}" alt="">` : '<img alt="">'}
         <span style="min-width:0"><b>${esc(p.name)}</b><span class="lf">${p.lost ? '💀' : p.life}</span><small>✋${p.hand.length} · 🃏${p.bf.filter(isCreature).length}${p.poison ? ' · ☠' + p.poison : ''}${G.monarch === p.i ? ' 👑' : ''}${cmdDmgOnMe ? ' · ⚔' + cmdDmgOnMe : ''}</small></span></button>`; }).join('')}</div>
     <div class="phase">Turn ${G.turn} · <b>${esc(act.name)}</b> · ${({ untap:'Untap', upkeep:'Upkeep', draw:'Draw', main1:'Main phase', combat:'Combat', main2:'Second main', end:'End step', setup:'Setting up' })[G.phase] || ''}${G.over ? ' · <b>Game over</b>' : ''}</div>
-    <div class="logline" id="plLog">${esc(G.log.slice(-1)[0]?.msg || '')}</div>
+    <div class="logline" id="plLog">${esc(nmText(G.log.slice(-1)[0]?.msg || ''))}</div>
     ${DS.S().tableView !== false && DS.S().tableRotate == null ? `<div class="zone rotHint"><p>👀 Turn your phone sideways to see the whole table — everyone's cards at once.</p><button class="pri grow" id="rhRot">Rotate it for me</button><button class="ghost grow" id="rhKeep">Keep this view</button></div>` : `<div style="text-align:right;margin:-4px 0 6px"><button class="ghost" id="rhTable" style="min-height:28px;padding:2px 10px;font-size:12px">🗺 Full table</button></div>`}
     ${UI.prompt ? `<div class="zone" style="border-color:var(--accent)"><b>${esc(UI.prompt)}</b></div>` : ''}
     ${(G.stack || []).length ? `<div class="zone"><h4>On the stack (top resolves first)</h4><div class="cards">${G.stack.slice().reverse().map(c => `<span class="pc" title="${esc(P(c.caster ?? 0).name)}">${cardImg(c.name)}<span class="badge">${esc(P(c.caster ?? 0).name.slice(0, 6))}${c.ability ? ' · ability' : c.trigger ? ' · trigger' : ''}</span></span>${(c.targets || []).length ? `<span class="small" style="align-self:center">→ ${esc((c.targets || []).map(t => t.uid ? (findPerm(t.uid) ? `${findPerm(t.uid).ctrl === you().i ? 'your ' : ''}${nm(findPerm(t.uid).name)}` : nm(t.name || '')) : t.i != null ? (t === you() ? 'you' : t.name) : '').filter(Boolean).join(', '))}</span>` : ''}`).join('')}</div></div>` : ''}
@@ -3770,7 +3776,7 @@ function drawGame(){
   if (UI.spot) root.insertAdjacentHTML('beforeend', spotHtml());
   requestAnimationFrame(drawArrows);
   if ($('plGy')) $('plGy').onclick = () => gySheet();
-  if ($('plPlane')) $('plPlane').onclick = () => { const d0 = def(G.plane.name); DS.sheet(`${d0.img ? `<img class="bigCard" src="${esc(d0.img)}" alt="">` : ''}<h2>${esc(d0.name)}</h2>${d0.text ? `<div class="oracle">${esc(d0.text)}</div>` : ''}<button class="pri" id="ppRoll" style="width:100%;margin-top:12px" ${myMain() ? '' : 'disabled'}>🎲 Roll the planar die${you().planarRolls ? ` (costs ${you().planarRolls})` : ' (free)'}</button>`); $('ppRoll').onclick = async () => { DS.closeSheet(); if (!(await planarRoll(you()))) DS.toast('Not enough mana'); draw_(); }; };
+  if ($('plPlane')) $('plPlane').onclick = () => { const d0 = def(G.plane.name); DS.sheet(`${d0.img ? `<img class="bigCard" src="${esc(d0.img)}" alt="">` : ''}<h2>${esc(showN(d0.name))}</h2>${d0.text ? `<div class="oracle">${esc(d0.text)}</div>` : ''}<button class="pri" id="ppRoll" style="width:100%;margin-top:12px" ${myMain() ? '' : 'disabled'}>🎲 Roll the planar die${you().planarRolls ? ` (costs ${you().planarRolls})` : ' (free)'}</button>`); $('ppRoll').onclick = async () => { DS.closeSheet(); if (!(await planarRoll(you()))) DS.toast('Not enough mana'); draw_(); }; };
   if ($('plSch')) $('plSch').onclick = () => { const list = G.schemes || []; DS.sheet(`<h2>Ongoing schemes</h2><div class="cards">${list.map(o => `<span class="pc">${cardImg(o.name)}</span>`).join('') || '<span class="small dim">None right now</span>'}</div>${G.archenemy != null ? `<p class="small dim">${esc(P(G.archenemy).name)} is the Archenemy · ${P(G.archenemy).schemeDeck?.length || 0} schemes left</p>` : ''}`); };
   if ($('plAdv')) $('plAdv').onclick = () => { const list = me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null); DS.sheet(`<h2>On an adventure</h2><div class="cards">${list.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div><p class="small dim">Tap a card to cast it from exile.</p>`); $('sheetBody').onclick = async e => { const b = e.target.closest('[data-i]'); if (!b) return; const c = list[+b.dataset.i]; if (c.plotted != null){ if (!myMain() || c.plotted >= G.turn) return DS.toast('Plotted cards are cast free on a later turn, in your main phase'); DS.closeSheet(); delete c.plotted; await cast(me, c, false, 'plot'); return draw_(); }
       if (c.foretold != null){ if (c.foretold >= G.turn) return DS.toast('Foretold cards can be cast on a later turn'); if (!(myMain() || (UI.wait?.type === 'instant' && flashOK(me, c)))) return DS.toast('Not right now'); DS.closeSheet(); if (!(await castForetold(me, c))) DS.toast('Not enough mana'); return draw_(); } if (!myMain() || !canCast(me, c, false)) return DS.toast(myMain() ? 'Not enough mana' : 'Cast it on your turn'); DS.closeSheet(); delete c.warped; await cast(me, c, false); draw_(); }; };
@@ -3808,7 +3814,7 @@ function spotHtml(){
   const sp = UI.spot; if (!sp) return '';
   const d = def(sp.name), who = P(sp.p);
   const tl = (sp.targets || []).map(targetLabel).filter(Boolean);
-  return `<div class="spot" id="spotCard">${d.img || d.sm ? `<img src="${esc(d.img || d.sm)}" alt="">` : `<div class="nm">${esc(d.name)}</div>`}<p><small>${esc(who.name)} ${esc(sp.verb)}</small><br><b>${esc(d.name)}</b>${tl.length ? `<br>→ ${esc(tl.join(', '))}` : ''}</p></div>`;
+  return `<div class="spot" id="spotCard">${d.img || d.sm ? `<img src="${esc(d.img || d.sm)}" alt="">` : `<div class="nm">${esc(showN(d.name))}</div>`}<p><small>${esc(who.name)} ${esc(sp.verb)}</small><br><b>${esc(d.name)}</b>${tl.length ? `<br>→ ${esc(tl.join(', '))}` : ''}</p></div>`;
 }
 // arrows from attackers to players, blockers to attackers, and the spotlight card to its targets
 function drawArrows(){
@@ -4313,7 +4319,7 @@ async function onHand(c){
   if (!c) return;
   const me = you(), d = def(c.name);
   const instantOk = UI.wait?.type === 'instant' && flashOK(me, c);
-  DS.sheet(`${d.img ? `<img class="bigCard" src="${esc(d.img)}" alt="">` : ''}<h2>${esc(d.name)}</h2><p class="small dim">${esc(d.cost.replace(/[{}]/g, ''))} · ${esc(d.type)}</p>${d.text ? `<div class="oracle">${esc(d.text)}</div>` : ''}
+  DS.sheet(`${d.img ? `<img class="bigCard" src="${esc(d.img)}" alt="">` : ''}<h2>${esc(showN(d.name))}</h2><p class="small dim">${esc(d.cost.replace(/[{}]/g, ''))} · ${esc(d.type)}</p>${d.text ? `<div class="oracle">${esc(d.text)}</div>` : ''}
     ${d.rules.unknown.length ? `<p class="small" style="color:var(--warn)">Not automated: ${esc(d.rules.unknown.join(' / '))}</p>` : ''}
     <div class="row">${d.land ? `<button class="pri grow" id="hPlay" ${myMain() && me.landsPlayed < landsAllowed(me) ? '' : 'disabled'}>Play land</button>` : `<button class="pri grow" id="hCast" ${(myMain() || instantOk) && canCast(me, c, false) ? '' : 'disabled'}>Cast</button>`}
     <button class="ghost" id="hDisc">Discard</button></div>
@@ -4353,7 +4359,7 @@ async function onHand(c){
 }
 async function onCz(c){
   const me = you(), d = def(c.name);
-  DS.sheet(`${d.img ? `<img class="bigCard" src="${esc(d.img)}" alt="">` : ''}<h2>${esc(d.name)}</h2><p class="small dim">Commander tax: +${cmdTax(me, c.name)}</p>
+  DS.sheet(`${d.img ? `<img class="bigCard" src="${esc(d.img)}" alt="">` : ''}<h2>${esc(showN(d.name))}</h2><p class="small dim">Commander tax: +${cmdTax(me, c.name)}</p>
     <button class="pri" id="cCast" style="width:100%" ${myMain() && canCast(me, c, true) ? '' : 'disabled'}>Cast from command zone</button>`);
   $('cCast').onclick = async () => { DS.closeSheet(); await cast(me, c, true); draw_(); };
 }
@@ -4361,7 +4367,7 @@ function permSheet(m){
   const d = def(m.name), mine = m.ctrl === you().i, s = isCreature(m) ? stats(m) : null;
   const acts = [...(d.rules.acts || []).filter(a => !a.zone || a.zone === 'Battlefield'), ...(m.extraActs || [])];
   const canAct = mine && !G.over && (myMain() || UI.wait?.type === 'instant');
-  DS.sheet(`${d.img ? `<img class="bigCard" src="${esc(d.img)}" alt="">` : ''}<h2>${esc(d.name)}</h2>
+  DS.sheet(`${d.img ? `<img class="bigCard" src="${esc(d.img)}" alt="">` : ''}<h2>${esc(showN(d.name))}</h2>
     <p class="small dim">${esc(P(m.ctrl).name)} · ${esc(d.type)}${s ? ` · ${s.p}/${s.t}${m.dmg ? ` (${m.dmg} damage)` : ''}${s.kw.size ? ' · ' + [...s.kw].join(', ') : ''}` : ''}${m.tapped ? ' · tapped' : ''}</p>
     ${d.text ? `<div class="oracle">${esc(d.text)}</div>` : ''}
     ${d.rules.unknown.length ? `<p class="small" style="color:var(--warn)">Not automated: ${esc(d.rules.unknown.join(' / '))}</p>` : ''}
@@ -4464,9 +4470,9 @@ function gySheet(){
   };
 }
 function logSheet(){
-  DS.sheet(`<h2>Game log</h2><div style="font-size:13px;line-height:1.5">${G.log.slice().reverse().map(l => `<div style="padding:3px 0;border-top:1px solid var(--line)">${esc(l.msg)}</div>`).join('')}</div>`);
+  DS.sheet(`<h2>Game log</h2><div style="font-size:13px;line-height:1.5">${G.log.slice().reverse().map(l => `<div style="padding:3px 0;border-top:1px solid var(--line)">${esc(nmText(l.msg))}</div>`).join('')}</div>`);
 }
-function drawLog(){ const el = $('plLog'); if (el && G) el.textContent = G.log.slice(-1)[0]?.msg || ''; }
+function drawLog(){ const el = $('plLog'); if (el && G) el.textContent = nmText(G.log.slice(-1)[0]?.msg || ''); }
 // manual tools: life, draw, tokens, untap — and "resolve by hand" for unknown text
 function toolsSheet(opt = {}){
   const me = you();
