@@ -1816,7 +1816,18 @@ async function boot(){
   }
 }
 $('bootRetry').onclick = boot;
-window.DS = { isIllegal, companionIssues, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
+// the picture of the version you own most of (used by the tester)
+function artFor(name){
+  const vs = S.vers[name]; if (!vs) return null;
+  const k = Object.entries(vs).sort((a, b) => b[1] - a[1])[0]?.[0]; if (!k) return null;
+  const [set, cn] = k.split('|'); const p = (PR[name] || []).find(x => x.set === set && x.cn === cn);
+  return p ? { img: p.img, sm: p.sm, art: p.art } : null;
+}
+async function loadVersionArt(names){
+  const need = [...new Set(names)].filter(n => S.vers[n] && Object.keys(S.vers[n]).length && !artFor(n));
+  for (const n of need.slice(0, 120)) await printings(n);
+}
+window.DS = { isIllegal, companionIssues, artFor, loadVersionArt, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
   ensureCards, go, view: () => view, sheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }

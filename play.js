@@ -28,7 +28,8 @@ function def(name){
   if (String(name).includes('§t:') || String(name).includes('§x:')) return textDef(name);
   if (String(name).includes('§d')) return roomDef(name);
   if (String(name).includes('§')) return backFaceDef(name);
-  const c = DS.info(name);
+  const c0 = DS.info(name), v = DS.artFor?.(name);
+  const c = v ? Object.assign({}, c0, { img: v.img || c0.img, sm: v.sm || c0.sm, art: v.art || c0.art }) : c0;
   const C = F && F.get(name);
   const type = C ? [...C.sup, ...C.types].join(' ') + (C.sub.length ? ' — ' + C.sub.join(' ') : '') : (c.ftype || c.type || '');
   const rules = C ? forgeRules(C, name) : R.compile({ name, type, text: c.ftext ?? c.text ?? '', kw: c.kwl || [] });
@@ -875,7 +876,7 @@ function checkState(){
   // legend rule: keep the newest
   for (const p of G.players){
     const seen = {};
-    for (const m of [...p.bf].reverse()){ if (!def(m.name).legendary || has(m, 'nolegendrule')) continue; if (seen[m.name]) toGrave(m, 'legend rule', true); else seen[m.name] = 1; }
+    for (const m of [...p.bf].reverse()){ if (!def(m.name).legendary || m.nonLegendary || has(m, 'nolegendrule')) continue; if (seen[m.name]) toGrave(m, 'legend rule', true); else seen[m.name] = 1; }
   }
 }
 
@@ -1428,6 +1429,7 @@ async function cast(p, card, fromCz, free = false){
   card.fromHand = p.hand.includes(card) && !free;
   if (fromCz){} else { const i = p.hand.indexOf(card); if (i >= 0) p.hand.splice(i, 1); else { const j = p.ex.indexOf(card); if (j >= 0){ p.ex.splice(j, 1); delete card.onAdventure; } else { const g = p.gy.indexOf(card); if (g >= 0) p.gy.splice(g, 1); } } }
   log(`${p.name} casts ${d.name}${fromCz ? ' from the command zone' : typeof free === 'string' ? ` (${free})` : free ? ' for free' : ''}`, p.i);
+  if (ai(p) && !G.fast) await spotlight(p, card.name, fromCz ? 'casts from the command zone' : 'casts');
   await uiTick();
   for (const m of p.bf) queueTriggers(p, m, 'castSpell', card);
   for (const q of opps(p)) for (const m of q.bf) queueTriggers(q, m, 'oppCast', card);
@@ -1787,6 +1789,8 @@ async function combat(p, attackers){
     for (const a of attackers) a.m.attackedTurn = G.turn;
     for (const a of attackers){ if (!has(a.m, 'vigilance') && !(FR && FR.staticOn('AttackVigilance', (S, c2) => FR.valid(S.ValidCard || 'Creature', a.m, c2)))){ if (!a.m.tapped) tapped0.push(a.m); a.m.tapped = true; } a.m.attacking = a.to; }
     if (tapped0.length) event('tapAll', { cards: tapped0, player: p }); }
+  UI.atk = attackers.map(a => ({ u: a.m.uid, to: a.to })); UI.blk = [];
+  if (ai(p) && !G.fast){ draw_(); await sleep(Math.max(500, (G.speed || 450) * 1.6)); }
   p.attackedTurn = true; G.attackersTurn = (G.attackersTurn || 0) + attackers.length;
   const byDef = {};
   attackers.forEach(a => (byDef[a.to] ||= []).push(a.m));
@@ -1859,6 +1863,8 @@ async function combat(p, attackers){
     for (const a of band) blocks.set(a.m.uid, all.slice());
     log(`🤝 The whole band is blocked`, p.i);
   }
+  UI.blk = [...blocks].flatMap(([au, bl]) => bl.map(b => ({ b: b.uid, a: au })));
+  if (UI.blk.length && !G.fast){ draw_(); await sleep(Math.max(450, (G.speed || 450) * 1.4)); }
   for (const [au, bl] of blocks) if (bl.length) log(`🛡️ ${bl.map(b => def(b.name).name).join(' + ')} block${bl.length === 1 ? 's' : ''} ${def(findPerm(au)?.name || '').name}`, bl[0].ctrl);
   for (const [au, bl] of blocks) for (const b of bl){ queueTriggers(ctrlOf(b), b, 'block'); b.blocking = au; event('block', { card: b }); }
   event('blockersDeclared', { player: p });
@@ -1957,6 +1963,7 @@ async function combat(p, attackers){
   // the Ring (level 3): blockers of the Ring-bearer are sacrificed at end of combat
   for (const a of attackers) if (isBearer(a.m) && p.ring.level >= 3) for (const b of (blocks.get(a.m.uid) || [])) if (findPerm(b.uid)) toGrave(b, 'is sacrificed (the Ring)', true);
   for (const a of attackers){ delete a.m.attacking; delete a.m.band; }
+  UI.atk = []; UI.blk = [];
   for (const a of attackers) if (a.m.exileAfterCombat && findPerm(a.m.uid)) leave(a.m, 'ex');
   for (const a of attackers) if (def(a.m.name).rules.decayed && findPerm(a.m.uid)) toGrave(a.m, 'is sacrificed (decayed)', true);
   G.endCombat = false;
@@ -2836,6 +2843,7 @@ async function useAbility(p, m, a){
   const paid = await payAbility(p, m, a.cost);
   if (!paid) return false;
   noteActivation(m, a);
+  if (ai(p) && !G.fast) await spotlight(p, m.name, 'activates');
   log(`${p.name} uses ${d.name}`, p.i);
   m.activations = (m.activations || 0) + 1;
   event('ability', { card: m, player: p });
@@ -3097,7 +3105,7 @@ async function runGame(){
     // put back cards for each mulligan after the first (Commander: first is free)
     for (let k = 1; k < p.mull; k++){
       let c = p.hand.slice().sort((a, b) => discardValue(p, a) - discardValue(p, b))[0];
-      if (!p.bot && !G.autopilot) c = await askCard(p, p.hand, 'Put a card on the bottom (mulligan)') || c;
+      if (!p.bot && !G.autopilot) c = await askCard(p, p.hand, `Mulligan: choose a card to put on the bottom (${k} of ${p.mull - 1})`) || c;
       p.hand.splice(p.hand.indexOf(c), 1); p.lib.push(c);
     }
   }
@@ -3283,6 +3291,7 @@ async function askUnknown(p, d, when){
    The engine as seen by the Forge interpreter
    --------------------------------------------------------------------- */
 const E = {
+  showTargets: async (ctx, list) => { if (!G || G.fast || !ctx?.p || !ai(ctx.p) || !ctx.src) return; await spotlight(ctx.p, ctx.src.name, 'targets with', list.map(o => o.uid ? o.uid : 'P' + o.i)); },
   G: () => G, findPerm, allPerms, alive, opps, def, stats, has, threat, archenemy, ai, log, checkState, draw, drawAsk, changeText, exchangeText, gainLife, loseLife, damagePlayer, hurt,
   toGrave, leave, enterBattlefield, afterEnter, event, addCounter, tokenFromForge, shuffle, discardValue, lose, castFree,
   ownerOf: c => ownerOfCard(c),
@@ -3405,6 +3414,48 @@ const css = `
 .outc{padding:6px 10px;border-radius:10px;border:1px solid var(--line);margin:4px 0;font-size:14px}
 .outc.hit{border-color:var(--acc,#6aa7ff);background:rgba(106,167,255,.15);font-weight:600}
 .pickGrid{display:grid;gap:8px}
+
+/* ---- full-table view (landscape) ---- */
+body.rotPlay{position:fixed;top:0;left:100vw;width:100vh;height:100vw;width:100dvh;height:100dvw;left:100dvw;transform:rotate(90deg);transform-origin:top left;overflow:hidden}
+body.rotPlay #sheet{max-height:92%}
+body.tableOn nav.tabs{display:none}
+.tbl{position:fixed;inset:0;z-index:15;background:var(--bg);display:grid;grid-template-rows:minmax(0,1fr) auto minmax(0,1.1fr) auto;gap:3px;padding:max(4px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+body.rotPlay .tbl{padding:4px 8px}
+.tb-opps{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;min-height:0}
+.seat{border:1px solid var(--line);border-radius:10px;background:var(--panel);display:flex;flex-direction:column;min-height:0;overflow:hidden;text-align:left;padding:0}
+.seat.act{border-color:var(--accent)} .seat.dead{opacity:.35} .seat.sel{box-shadow:0 0 0 2px var(--good)} .seat.tgt,.mebox.tgt{box-shadow:0 0 0 3px #ff5d5d}
+.seat .sh{display:flex;gap:6px;align-items:center;padding:2px 6px;font-size:11px;color:var(--dim);border-bottom:1px solid var(--line)}
+.seat .sh b{color:var(--ink);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.seat .sh .lf{font:700 15px Cinzel,serif;color:var(--ink)}
+.seat .sb,.tb-board{flex:1;overflow:auto;padding:3px 4px;display:flex;flex-wrap:wrap;gap:3px;align-content:flex-start;min-height:0}
+.tbl .pc{width:40px}.tbl .pc img,.tbl .pc .nm{width:40px;font-size:7px;padding:1px}
+.tbl .pc .pt{font-size:9px;padding:0 3px} .tbl .pc .badge{font-size:8px;padding:0 3px}
+.tbl .pc.tap img,.tbl .pc.tap .nm{transform:rotate(90deg) scale(.72);filter:brightness(.6)}
+.tbl .grp{position:absolute;left:1px;bottom:1px;background:#000c;color:#fff;font:700 9px Inter;padding:0 3px;border-radius:5px}
+.tbl .sep{width:100%;height:0}
+.tb-mid{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);min-height:24px}
+.tb-mid b{color:var(--accent)} .tb-mid .logline{flex:1;margin:0;padding:3px 8px;min-height:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-mid button{min-height:26px;padding:2px 8px;font-size:12px}
+.tb-me{display:grid;grid-template-columns:minmax(0,1fr) 136px;gap:4px;min-height:0}
+.tb-board{border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.tb-side{display:flex;flex-direction:column;gap:4px;min-height:0;overflow:auto}
+.mebox{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:4px 6px;font-size:11px;color:var(--dim)}
+.mebox.act{border-color:var(--accent)} .mebox .lf{font:700 22px Cinzel,serif;color:var(--ink);margin-right:4px}
+.tb-side .actbar{position:static;flex-direction:column;padding:0;background:none;gap:4px}
+.tb-side .actbar button{min-height:32px;padding:4px 6px;font-size:13px}
+.tb-hand{display:flex;gap:4px;overflow-x:auto;padding:2px}
+.tb-hand .pc{flex:none;width:52px}.tb-hand .pc img,.tb-hand .pc .nm{width:52px}
+.tbl .zone{margin:0;padding:4px 6px}
+/* ---- what the bots are doing ---- */
+.spot{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);z-index:26;background:#0b0a12ee;border:2px solid var(--accent);border-radius:14px;padding:8px 10px;display:flex;gap:10px;align-items:center;pointer-events:none;max-width:86%;animation:spotIn .18s ease-out}
+.spot img,.spot .nm{width:96px;border-radius:7px;display:block}
+.spot .nm{aspect-ratio:63/88;background:var(--panel2);display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;padding:4px}
+.spot p{margin:0;font-size:14px;line-height:1.3;color:var(--ink)} .spot small{color:var(--dim)}
+@keyframes spotIn{from{opacity:0;transform:translate(-50%,-50%) scale(.9)}to{opacity:1;transform:translate(-50%,-50%)}}
+.pc.tgt{outline:3px solid #ff5d5d;border-radius:8px}
+svg.arrows{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:27;overflow:visible}
+.rotHint{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.rotHint p{margin:0;flex:1 1 100%;font-size:13px}
 `;
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
@@ -3570,7 +3621,12 @@ async function checkDecks(){
       <ul class="unk">${r.bad.map(b => `<li><b style="color:var(--ink)">${esc(b.n)}</b> — ${esc(b.lines.join(' / ').slice(0, 160))}</li>`).join('') || '<li>Everything automated ✓</li>'}</ul></details>`).join('')}
     <label class="toggle" style="margin-top:10px"><input type="checkbox" id="pAuto"> Watch only (a bot plays your deck too)</label>
     <button class="pri" id="pStart" style="width:100%;margin-top:6px">Start game</button></div>`;
-  $('pStart').onclick = () => startGame(decks, $('pAuto').checked);
+  $('pStart').onclick = async () => {
+    $('pStart').disabled = true; $('pStart').textContent = 'Loading your card versions…';
+    try { await DS.loadVersionArt(decks.flatMap(d => [...d.cmds, ...d.list.map(x => x[1])])); } catch {}
+    for (const k of Object.keys(DEF)) delete DEF[k];
+    startGame(decks, $('pAuto').checked);
+  };
   rep.scrollIntoView({ behavior:'smooth', block:'start' });
 }
 const shortName = d => (d.cmds[0] || d.name).split(/,| \/\/ /)[0].trim();
@@ -3624,6 +3680,8 @@ function permHtml(m, extraCls = ''){
 }
 function drawGame(){
   const root = $('playRoot'); if (!root || !G) return;
+  updateRot();
+  if (tableOn()) return drawTable();
   const me = you(), act = P(G.active);
   const others = G.players.filter(q => q !== me);
   const lands = me.bf.filter(m => def(m.name).land);
@@ -3639,9 +3697,10 @@ function drawGame(){
         <span style="min-width:0"><b>${esc(p.name)}</b><span class="lf">${p.lost ? '💀' : p.life}</span><small>✋${p.hand.length} · 🃏${p.bf.filter(isCreature).length}${p.poison ? ' · ☠' + p.poison : ''}${G.monarch === p.i ? ' 👑' : ''}${cmdDmgOnMe ? ' · ⚔' + cmdDmgOnMe : ''}</small></span></button>`; }).join('')}</div>
     <div class="phase">Turn ${G.turn} · <b>${esc(act.name)}</b> · ${({ untap:'Untap', upkeep:'Upkeep', draw:'Draw', main1:'Main phase', combat:'Combat', main2:'Second main', end:'End step', setup:'Setting up' })[G.phase] || ''}${G.over ? ' · <b>Game over</b>' : ''}</div>
     <div class="logline" id="plLog">${esc(G.log.slice(-1)[0]?.msg || '')}</div>
+    ${DS.S().tableView !== false && DS.S().tableRotate == null ? `<div class="zone rotHint"><p>👀 Turn your phone sideways to see the whole table — everyone's cards at once.</p><button class="pri grow" id="rhRot">Rotate it for me</button><button class="ghost grow" id="rhKeep">Keep this view</button></div>` : `<div style="text-align:right;margin:-4px 0 6px"><button class="ghost" id="rhTable" style="min-height:28px;padding:2px 10px;font-size:12px">🗺 Full table</button></div>`}
     ${UI.prompt ? `<div class="zone" style="border-color:var(--accent)"><b>${esc(UI.prompt)}</b></div>` : ''}
     ${blkMode ? `<div class="zone" style="border-color:var(--bad)"><h4>Attacking you — tap an attacker, then tap your blocker</h4><div class="cards">${blkMode.attackers.map(a => permHtml(a, (blkMode.pick === a.uid ? 'on ' : '') + 'atk')).join('')}</div></div>` : ''}
-    <div class="zone"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.viewAs != null ? `${me.name} — you're playing their turn` : G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null) ? `<button class="sm ghost" id="plAdv">From exile (${me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null).length})</button>` : ''}${G.plane ? `<button class="sm ghost" id="plPlane">🌐 ${esc(nm(G.plane.name))}</button>` : ''}${(G.schemes || []).length || G.archenemy != null ? `<button class="sm ghost" id="plSch">😈 ${(G.schemes || []).length}</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
+    <div class="zone" data-p="${me.i}"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.viewAs != null ? `${me.name} — you're playing their turn` : G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null) ? `<button class="sm ghost" id="plAdv">From exile (${me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null).length})</button>` : ''}${G.plane ? `<button class="sm ghost" id="plPlane">🌐 ${esc(nm(G.plane.name))}</button>` : ''}${(G.schemes || []).length || G.archenemy != null ? `<button class="sm ghost" id="plSch">😈 ${(G.schemes || []).length}</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
     ${me.companion ? `<div class="zone"><h4>Companion</h4><div class="row" style="align-items:center;gap:10px"><span class="pc" data-compview="1">${cardImg(me.companion.name)}</span><button class="pri grow" id="plComp" ${myMain() && canFetchCompanion(me) ? '' : 'disabled'}>Pay {3}: put ${esc(nm(me.companion.name))} into your hand</button></div></div>` : ''}
     ${me.cz.length ? `<div class="zone"><h4>Command zone</h4><div class="cards">${me.cz.map(c => `<button class="pc ${canCast(me, c, true) && myMain() ? 'cast' : ''}" data-cz="${esc(c.uid)}">${cardImg(c.name)}<span class="badge">+${cmdTax(me, c.name)}</span></button>`).join('')}</div></div>` : ''}
     <div class="zone"><h4>Creatures</h4><div class="cards" id="plCre">${cre.map(m => permHtml(m, atkSet?.has(m.uid) ? 'atk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : '')).join('') || '<span class="small dim">None</span>'}</div></div>
@@ -3653,6 +3712,11 @@ function drawGame(){
   root.querySelector('.pl-top').onclick = e => { const b = e.target.closest('.opp'); if (!b) return; const i = +b.dataset.p; if (UI.mode?.type === 'attack'){ UI.mode.to = i; drawGame(); } else if (UI.mode?.type === 'target'){ UI.mode.done({ player: P(i) }); } else oppSheet(P(i)); };
   $('plLog').onclick = logSheet;
   $('plTools').onclick = () => toolsSheet();
+  if ($('rhRot')) $('rhRot').onclick = () => { const S = DS.S(); S.tableRotate = true; S.tableView = true; DS.save?.(); drawGame(); };
+  if ($('rhKeep')) $('rhKeep').onclick = () => { const S = DS.S(); S.tableRotate = false; DS.save?.(); drawGame(); };
+  if ($('rhTable')) $('rhTable').onclick = () => { const S = DS.S(); S.tableView = true; S.tableRotate = true; DS.save?.(); drawGame(); };
+  if (UI.spot) root.insertAdjacentHTML('beforeend', spotHtml());
+  requestAnimationFrame(drawArrows);
   if ($('plGy')) $('plGy').onclick = () => gySheet();
   if ($('plPlane')) $('plPlane').onclick = () => { const d0 = def(G.plane.name); DS.sheet(`${d0.img ? `<img class="bigCard" src="${esc(d0.img)}" alt="">` : ''}<h2>${esc(d0.name)}</h2>${d0.text ? `<div class="oracle">${esc(d0.text)}</div>` : ''}<button class="pri" id="ppRoll" style="width:100%;margin-top:12px" ${myMain() ? '' : 'disabled'}>🎲 Roll the planar die${you().planarRolls ? ` (costs ${you().planarRolls})` : ' (free)'}</button>`); $('ppRoll').onclick = async () => { DS.closeSheet(); if (!(await planarRoll(you()))) DS.toast('Not enough mana'); draw_(); }; };
   if ($('plSch')) $('plSch').onclick = () => { const list = G.schemes || []; DS.sheet(`<h2>Ongoing schemes</h2><div class="cards">${list.map(o => `<span class="pc">${cardImg(o.name)}</span>`).join('') || '<span class="small dim">None right now</span>'}</div>${G.archenemy != null ? `<p class="small dim">${esc(P(G.archenemy).name)} is the Archenemy · ${P(G.archenemy).schemeDeck?.length || 0} schemes left</p>` : ''}`); };
@@ -3664,12 +3728,121 @@ function drawGame(){
   if ($('plComp')) $('plComp').onclick = () => fetchCompanion(me);
   root.querySelectorAll('[data-land]').forEach(b => b.onclick = () => landSheet(b.dataset.land));
 }
+
+/* =====================================================================
+   FULL TABLE (landscape) + seeing what the bots do
+   ===================================================================== */
+const landscape = () => innerWidth > innerHeight;
+function tableOn(){ const S = DS.S(); return S.tableView !== false && (landscape() || S.tableRotate === true); }
+function updateRot(){
+  const inPlay = DS.view() === 'play' && !!G;
+  document.body.classList.toggle('tableOn', inPlay && tableOn());
+  document.body.classList.toggle('rotPlay', inPlay && tableOn() && !landscape());
+}
+addEventListener('resize', () => { if (G && DS.view() === 'play'){ updateRot(); draw_(); } });
+document.querySelector('nav.tabs').addEventListener('click', () => setTimeout(updateRot, 0));
+const SPEEDS = [['Slow', 950], ['Normal', 450], ['Fast', 140]];
+function speedName(){ const v = G?.speed ?? 450; return (SPEEDS.find(([, ms]) => ms === v) || SPEEDS[1])[0]; }
+function cycleSpeed(){ const i = SPEEDS.findIndex(([n]) => n === speedName()); const [, ms] = SPEEDS[(i + 1) % SPEEDS.length]; G.speed = ms; const S = DS.S(); S.playSpeed = ms; DS.save?.(); draw_(); }
+// a bot's card pops up in the middle; targets get highlighted with arrows
+async function spotlight(p, name, verb, targets = []){
+  if (!G || G.fast || !ai(p) || !name) return;
+  UI.spot = { p: p.i, name, verb, targets }; draw_();
+  await sleep(Math.max(500, (G.speed || 450) * 2.2));
+  if (UI.spot && UI.spot.name === name && UI.spot.verb === verb){ UI.spot = null; draw_(); }
+}
+function targetLabel(t){ if (String(t).startsWith('P')){ const q = P(+String(t).slice(1)); return q === you() ? 'you' : q.name; } const m = findPerm(t); return m ? `${m.ctrl === you().i ? 'your ' : ''}${nm(m.name)}` : ''; }
+function spotHtml(){
+  const sp = UI.spot; if (!sp) return '';
+  const d = def(sp.name), who = P(sp.p);
+  const tl = (sp.targets || []).map(targetLabel).filter(Boolean);
+  return `<div class="spot" id="spotCard">${d.img || d.sm ? `<img src="${esc(d.img || d.sm)}" alt="">` : `<div class="nm">${esc(d.name)}</div>`}<p><small>${esc(who.name)} ${esc(sp.verb)}</small><br><b>${esc(d.name)}</b>${tl.length ? `<br>→ ${esc(tl.join(', '))}` : ''}</p></div>`;
+}
+// arrows from attackers to players, blockers to attackers, and the spotlight card to its targets
+function drawArrows(){
+  document.querySelectorAll('svg.arrows').forEach(x => x.remove());
+  if (!G || DS.view() !== 'play') return;
+  const rot = document.body.classList.contains('rotPlay');
+  const loc = r => { const x = r.left + r.width / 2, y = r.top + r.height / 2; return rot ? [y, innerWidth - x] : [x, y]; };
+  const elFor = t => String(t).startsWith('P') ? document.querySelector(`[data-p="${String(t).slice(1)}"]`) : document.querySelector(`[data-u="${t}"]`);
+  const lines = [];
+  for (const a of UI.atk || []) lines.push([elFor(a.u), elFor('P' + a.to), '#ff5d5d']);
+  for (const b of UI.blk || []) lines.push([elFor(b.b), elFor(b.a), '#5ddc8c']);
+  if (UI.spot) for (const t of UI.spot.targets || []) lines.push([document.getElementById('spotCard'), elFor(t), '#ffcf5a']);
+  const ok = lines.filter(([a, b]) => a && b);
+  if (!ok.length) return;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'arrows');
+  svg.innerHTML = `<defs>${['ff5d5d', '5ddc8c', 'ffcf5a'].map(c => `<marker id="ah${c}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#${c}"/></marker>`).join('')}</defs>` +
+    ok.map(([a, b, col]) => { const [x1, y1] = loc(a.getBoundingClientRect()), [x2, y2] = loc(b.getBoundingClientRect()); return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="3" stroke-linecap="round" opacity=".9" marker-end="url(#ah${col.slice(1)})"/>`; }).join('');
+  document.body.appendChild(svg);
+}
+const isTgt = uid => !!UI.spot?.targets?.includes(uid);
+function miniPerms(list, mine){
+  // creatures, then other permanents, then lands grouped by name
+  const nonLand = list.filter(m => !def(m.name).land), lands = list.filter(m => def(m.name).land);
+  const cre = nonLand.filter(isCreature), oth = nonLand.filter(m => !isCreature(m));
+  const atkU = new Set((UI.atk || []).map(a => a.u)), blkU = new Set((UI.blk || []).map(b => b.b));
+  const cls = m => [atkU.has(m.uid) ? 'atk' : '', blkU.has(m.uid) ? 'blk' : '', isTgt(m.uid) ? 'tgt' : ''].join(' ');
+  const groups = {}; for (const m of lands){ (groups[m.name] ||= []).push(m); }
+  const landHtml = Object.values(groups).map(g => { const un = g.filter(m => !m.tapped), lead = un[0] || g[0];
+    return mine ? `<button class="pc ${un.length ? '' : 'tap'} ${g.some(m => isTgt(m.uid)) ? 'tgt' : ''}" data-land="${esc(lead.name)}" data-u2="${esc(lead.uid)}">${cardImg(lead.name)}${g.length > 1 ? `<span class="grp">${un.length}/${g.length}</span>` : ''}</button>`
+      : permHtml(lead, (un.length ? '' : 'tap ') + (g.some(m => isTgt(m.uid)) ? 'tgt' : '')).replace('</button>', `${g.length > 1 ? `<span class="grp">${un.length}/${g.length}</span>` : ''}</button>`); }).join('');
+  return `${cre.map(m => permHtml(m, cls(m))).join('')}${oth.length ? '<span class="sep"></span>' + oth.map(m => permHtml(m, cls(m))).join('') : ''}${lands.length ? '<span class="sep"></span>' + landHtml : ''}`;
+}
+function drawTable(){
+  const root = $('playRoot'), me = you(), act = P(G.active);
+  const others = G.players.filter(q => q !== me);
+  const atkSet = UI.mode?.type === 'attack' ? UI.mode.chosen : null;
+  const blkMode = UI.mode?.type === 'block' ? UI.mode : null;
+  const phaseName = ({ untap:'Untap', upkeep:'Upkeep', draw:'Draw', main1:'Main', combat:'Combat', main2:'Main 2', end:'End', setup:'Setup' })[G.phase] || '';
+  const myBoard = (() => {
+    const nonLand = me.bf.filter(m => !def(m.name).land);
+    const cre = nonLand.filter(isCreature), oth = nonLand.filter(m => !isCreature(m)), lands = me.bf.filter(m => def(m.name).land);
+    const groups = {}; for (const m of lands) (groups[m.name] ||= []).push(m);
+    const c = m => atkSet?.has(m.uid) ? 'atk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : (UI.blk || []).some(b => b.b === m.uid) ? 'blk' : isTgt(m.uid) ? 'tgt' : '';
+    return `${me.cz.map(cz => `<button class="pc ${canCast(me, cz, true) && myMain() ? 'cast' : ''}" data-cz="${esc(cz.uid)}">${cardImg(cz.name)}<span class="badge">+${cmdTax(me, cz.name)}</span></button>`).join('')}
+      ${cre.map(m => permHtml(m, c(m))).join('')}${oth.length ? '<span class="sep"></span>' + oth.map(m => permHtml(m, c(m))).join('') : ''}
+      ${lands.length ? '<span class="sep"></span>' + Object.entries(groups).map(([n, g]) => { const un = g.filter(m => !m.tapped).length; return `<button class="pc ${un ? '' : 'tap'} ${g.some(m => isTgt(m.uid)) ? 'tgt' : ''}" data-land="${esc(n)}">${cardImg(n)}<span class="grp">${un}/${g.length}</span></button>`; }).join('') : ''}`;
+  })();
+  const cmdOn = q => Object.entries(me.cmdDmg).filter(([k]) => k.startsWith(q.i + ':')).reduce((a, [, v]) => a + v, 0);
+  root.innerHTML = `<div class="tbl">
+    <div class="tb-opps">${others.map(q => `<div class="seat ${q.i === G.active ? 'act' : ''} ${q.lost ? 'dead' : ''} ${atkSet && UI.mode.to === q.i ? 'sel' : ''} ${isTgt('P' + q.i) ? 'tgt' : ''}" data-p="${q.i}">
+        <div class="sh"><b>${esc(q.name)}</b><span class="lf">${q.lost ? '💀' : q.life}</span><span>✋${q.hand.length} · 📚${q.lib.length} · 🪦${q.gy.length}${q.poison ? ' · ☠' + q.poison : ''}${cmdOn(q) ? ' · ⚔' + cmdOn(q) : ''}${G.monarch === q.i ? ' · 👑' : ''}</span></div>
+        <div class="sb">${miniPerms(q.bf, false)}${q.cz.length ? `<span class="sep"></span>${q.cz.map(c => `<span class="pc" title="In command zone">${cardImg(c.name)}<span class="badge">CZ</span></span>`).join('')}` : ''}</div></div>`).join('')}</div>
+    <div class="tb-mid"><span>T${G.turn} · <b>${esc(act.name)}</b> · ${phaseName}${G.over ? ' · <b>Game over</b>' : ''}</span><div class="logline" id="plLog">${esc(UI.prompt || G.log.slice(-1)[0]?.msg || '')}</div><button id="tbSpeed">${speedName()}</button><button id="plTools">🎲</button><button id="tbPhone">📱</button></div>
+    <div class="tb-me"><div class="tb-board" id="plCre">${blkMode ? `<span class="small" style="width:100%;color:var(--bad)">Blocking: tap an attacker, then your blocker</span>${blkMode.attackers.map(a => permHtml(a, (blkMode.pick === a.uid ? 'on ' : '') + 'atk')).join('')}<span class="sep"></span>` : ''}${myBoard || '<span class="small dim">Nothing on the battlefield yet</span>'}</div>
+      <div class="tb-side"><div class="mebox ${G.active === me.i ? 'act' : ''} ${isTgt('P' + me.i) ? 'tgt' : ''}" data-p="${me.i}"><span class="lf">${me.life}</span>${esc(G.viewAs != null ? me.name : 'You')}<br>📚${me.lib.length} · <button class="ghost" id="plGy" style="min-height:0;padding:0 4px;font-size:11px">🪦${me.gy.length}</button>${me.poison ? ' · ☠' + me.poison : ''} · mana ${poolSize(me)}</div>
+        ${me.companion ? `<button id="plComp" ${myMain() && canFetchCompanion(me) ? '' : 'disabled'} style="font-size:11px">Companion {3}</button>` : ''}
+        <div class="actbar" id="plAct"></div></div></div>
+    <div class="tb-hand" id="plHand">${me.hand.map(c => `<button class="pc ${myMain() && (def(c.name).land ? me.landsPlayed < landsAllowed(me) : canCast(me, c, false)) ? 'cast' : ''}" data-h="${esc(c.uid)}">${cardImg(c.name)}</button>`).join('') || '<span class="small dim">No cards in hand</span>'}</div>
+  </div>${spotHtml()}`;
+  drawActions();
+  root.querySelectorAll('.seat').forEach(b => b.onclick = e => { if (e.target.closest('[data-u]')) return; const i = +b.dataset.p; if (UI.mode?.type === 'attack'){ UI.mode.to = i; drawGame(); } else if (UI.mode?.type === 'target'){ UI.mode.done({ player: P(i) }); } else oppSheet?.(P(i)); });
+  const mb = root.querySelector('.mebox'); if (mb) mb.onclick = e => { if (e.target.closest('#plGy')) return; if (UI.mode?.type === 'target') UI.mode.done({ player: me }); };
+  $('plLog').onclick = logSheet; $('plTools').onclick = () => toolsSheet();
+  $('tbSpeed').onclick = cycleSpeed;
+  $('tbPhone').onclick = () => { const S = DS.S(); if (landscape()) S.tableView = false; else S.tableRotate = false; DS.save?.(); updateRot(); drawGame(); };
+  if ($('plGy')) $('plGy').onclick = () => gySheet();
+  if ($('plComp')) $('plComp').onclick = () => fetchCompanion(me);
+  root.querySelectorAll('[data-u]').forEach(b => b.onclick = () => onPerm(findPerm(b.dataset.u)));
+  root.querySelectorAll('[data-h]').forEach(b => b.onclick = () => onHand(me.hand.find(c => c.uid === b.dataset.h)));
+  root.querySelectorAll('[data-cz]').forEach(b => b.onclick = () => onCz(me.cz.find(c => c.uid === b.dataset.cz)));
+  root.querySelectorAll('[data-land]').forEach(b => b.onclick = () => landSheet(b.dataset.land));
+  requestAnimationFrame(drawArrows);
+}
+// tap an opponent's seat outside of targeting: show their graveyard and command zone
+function oppSheet(q){
+  DS.sheet(`<h2>${esc(q.name)} · ${q.life} life</h2><p class="small dim">Hand ${q.hand.length} · Library ${q.lib.length} · Graveyard ${q.gy.length}${q.poison ? ` · Poison ${q.poison}` : ''}</p>
+    ${q.cz.length ? `<h4>Command zone</h4><div class="cards">${q.cz.map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('')}</div>` : ''}
+    <h4>Graveyard</h4><div class="cards">${q.gy.slice().reverse().map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('') || '<span class="small dim">Empty</span>'}</div>
+    ${q.ex.length ? `<h4>Exile</h4><div class="cards">${q.ex.filter(c => !c.faceDown).map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('')}</div>` : ''}`);
+}
 const myMain = () => G && !G.over && G.active === you().i && !G.autopilot && (G.phase === 'main1' || G.phase === 'main2') && UI.wait?.type === 'main';
 function drawActions(){
   const bar = $('plAct'); if (!bar) return;
   if (G.over){ bar.innerHTML = `<button class="pri" id="plNew">${G.winner === 0 ? '🏆 You win! ' : ''}New game</button><button id="plLogB">Log</button>`; $('plNew').onclick = () => { G = null; localStorage.removeItem('ds_game'); drawPlay(); }; $('plLogB').onclick = logSheet; return; }
   const w = UI.wait;
-  if (!w){ bar.innerHTML = `<button class="pri" disabled>${G.autopilot ? 'Watching…' : 'Bots are playing…'}</button><button id="plSpeed">${G.speed > 300 ? 'Faster' : 'Slower'}</button>`; $('plSpeed').onclick = () => { G.speed = G.speed > 300 ? 120 : 600; const S = DS.S(); S.playSpeed = G.speed; drawActions(); }; return; }
+  if (!w){ bar.innerHTML = `<button class="pri" disabled>${G.autopilot ? 'Watching…' : 'Bots are playing…'}</button><button id="plSpeed">Speed: ${speedName()}</button>`; $('plSpeed').onclick = cycleSpeed; return; }
   if (w.type === 'main') bar.innerHTML = `<button class="pri" id="plNext">${G.phase === 'main1' ? 'Go to combat' : 'End turn'}</button>`;
   else if (w.type === 'attack') bar.innerHTML = `<button class="pri" id="plNext">${UI.mode.chosen.size ? `Attack ${esc(P(UI.mode.to).name)} with ${UI.mode.chosen.size}` : 'No attack'}</button><button id="plAll">All</button>`;
   else if (w.type === 'block') bar.innerHTML = `<button class="pri" id="plNext">${[...UI.mode.blocks.values()].some(l => l.length) ? 'Done blocking' : 'No blocks'}</button>`;
@@ -3719,7 +3892,7 @@ async function askBlocks(q, attackers){
 async function askMulligan(p){
   return new Promise(res => {
     DS.sheet(`<h2>Your opening hand</h2><div class="cards">${p.hand.map(c => `<span class="pc">${cardImg(c.name)}</span>`).join('')}</div>
-      <p class="small dim">${p.hand.filter(c => def(c.name).land).length} lands. ${p.mull ? `Mulligan ${p.mull} — you'll put ${p.mull} on the bottom.` : 'Your first mulligan is free in Commander.'}</p>
+      <p class="small dim">${p.hand.filter(c => def(c.name).land).length} lands. ${!p.mull ? 'Your first mulligan is free in Commander.' : p.mull === 1 ? 'This hand came from your free mulligan — keep it and nothing goes to the bottom. Mulligan again and you\'ll put 1 on the bottom.' : `Keep this and you'll choose ${p.mull - 1} card${p.mull > 2 ? 's' : ''} to put on the bottom.`}</p>
       <div class="row"><button class="ghost grow" id="mMul">Mulligan</button><button class="pri grow" id="mKeep">Keep</button></div>`);
     $('mKeep').onclick = () => { DS.closeSheet(); res(false); };
     $('mMul').onclick = () => { DS.closeSheet(); res(true); };

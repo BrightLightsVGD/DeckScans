@@ -786,6 +786,7 @@ function runtime(E){
       while (out.length < min && ranked.length > out.length){ const r = ranked.find(x => !out.includes(x.o)); if (!r) break; out.push(r.o); }
       if (out.some(o => (isPlayer(o) ? o : ctrlOf(o)) !== ctx.p)) E.event('crime', { player: ctx.p });
       for (const o of out) if (isPerm(o)) E.event('targeted', { card: o, source: ctx.src, player: ctx.p, spell: !isPerm(ctx.src) });
+      if (E.showTargets && out.length) await E.showTargets(ctx, out);
       return wardCheck(out, ctx);
     }
     const chosen = [];
@@ -1355,7 +1356,7 @@ function runtime(E){
       const s = ctx.srcPerm && E.findPerm(ctx.srcPerm.uid);
       const pool = (ctx.tgts?.length ? ctx.tgts : p.Choices ? E.allPerms().filter(o => valid(p.Choices, o, ctx) && o !== s) : defined(p.Defined || '', ctx)).filter(isPerm);
       const pick = E.ai(ctx.p) ? pool.sort((a, b) => E.threat(b) - E.threat(a))[0] : (await E.askTarget(ctx.p, pool, [], `${E.def(ctx.src.name).name}: copy what?`, true))?.perm;
-      if (s && pick){ s.cloneOf = s.cloneOf || s.name; s.name = pick.name; E.log(`${E.def(s.cloneOf).name} becomes a copy of ${E.def(pick.name).name}`, ctx.p.i); }
+      if (s && pick){ s.cloneOf = s.cloneOf || s.name; s.name = pick.name; if (p.NonLegendary === 'True') s.nonLegendary = true; if (p.RememberCloneOrigin === 'True') ctx.remembered.push(pick); E.log(`${E.def(s.cloneOf).name} becomes a copy of ${E.def(pick.name).name}${s.nonLegendary ? ' (not legendary)' : ''}`, ctx.p.i); }
     },
     async MultiplyCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(); for (const o of targetsOr(p, ctx, 'Self').filter(isPerm)) E.addCounter(o, type, counterCount(o, type) * (amount(p.Multiplier ?? 2, ctx) - 1)); },
     async MoveCounter(p, ctx){ const type = (p.CounterType || 'P1P1').toUpperCase(), n = amount(p.CounterNum ?? 1, ctx); const [from] = defined(p.Source || 'Self', ctx).filter(isPerm); const [to] = (ctx.tgts?.length ? ctx.tgts : defined(p.Defined || 'Targeted', ctx)).filter(isPerm); if (from && to){ const k = Math.min(n, counterCount(from, type)); E.addCounter(from, type, -k); E.addCounter(to, type, k); } },
