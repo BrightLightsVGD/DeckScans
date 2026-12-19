@@ -268,6 +268,7 @@ section.view.on{display:block}
     </div>
     <div class="hide"><button id="collAI"></button><button id="collMore"></button><button id="landArt"></button></div>
   </div>
+  <div class="chips" id="collTabs" style="margin:0 0 8px"></div>
   <div class="card"><div class="list" id="collList"></div><div id="collMoreRows"></div></div>
 </section>
 
@@ -599,7 +600,34 @@ function ensureCards(names){
   });
   return fetchQ;
 }
-const info = n => CARDS[n] || { name:n, cost:'', cmc:0, type:'', text:'', ci:[], legal:'legal', img:'', sm:'', art:'' };
+// a card's details — with the pictures of the version you own (the one you have most copies of)
+const baseInfo = n => CARDS[n] || { name:n, cost:'', cmc:0, type:'', text:'', ci:[], legal:'legal', img:'', sm:'', art:'' };
+const OWNVIEW = new Map();
+function ownedKey(n){ const vs = S.vers?.[n]; if (!vs) return null; let best = null, c = 0; for (const [k, v] of Object.entries(vs)) if (v > c){ best = k; c = v; } return best; }
+function verImgs(n, k){
+  const [set, cn] = k.split('|');
+  const p = (typeof PR !== 'undefined' && PR[n] || []).find(x => x.set === set && x.cn === cn);
+  if (p && p.img) return { img: p.img, sm: p.sm, art: p.art };
+  // not loaded yet: Scryfall serves that exact printing's picture by set and number
+  queueVerLoad(n);
+  const u = sz => `https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(cn)}?format=image&version=${sz}`;
+  return { img: u('normal'), sm: u('small'), art: u('art_crop') };
+}
+const info = n => {
+  const base = baseInfo(n), k = ownedKey(n);
+  if (!k) return base;
+  const ck = `${k}|${base === CARDS[n] ? 1 : 0}|${(typeof PR !== 'undefined' && PR[n]?.length) || 0}`;
+  const hit = OWNVIEW.get(n); if (hit && hit.ck === ck) return hit.v;
+  const v = Object.assign({}, base, verImgs(n, k)); OWNVIEW.set(n, { ck, v }); return v;
+};
+// load the printing lists for owned versions in the background, a few at a time
+const VERQ = new Set(); let verBusy = false, verRender = 0;
+function queueVerLoad(n){ if (VERQ.has(n)) return; VERQ.add(n); if (!verBusy) setTimeout(runVerQ, 50); }
+async function runVerQ(){
+  verBusy = true;
+  for (const n of VERQ){ VERQ.delete(n); if (!(typeof PR !== 'undefined' && PR[n])) { try { await printings(n); } catch {} await new Promise(r => setTimeout(r, 120)); } }
+  verBusy = false; clearTimeout(verRender); verRender = setTimeout(() => { OWNVIEW.clear(); try { render(); } catch {} }, 200);
+}
 
 /* ---------- Small render helpers ---------- */
 const pips = ci => ci.length ? `<span class="pips">${ci.map(c => `<i class="pip ${c}"></i>`).join('')}</span>` : `<span class="pips"><i class="pip C"></i></span>`;
@@ -1281,7 +1309,8 @@ $('collColors').onclick = e => { const b = e.target.closest('button'); if (!b) r
 let collFiltT = 0;
 $('collFilter').oninput = () => { clearTimeout(collFiltT); collFiltT = setTimeout(drawColl, 180); };
 $('collSort').onchange = () => { S.collSort = $('collSort').value; save(); drawColl(); };
-let collType = new Set();
+let collType = new Set(), collTab = 'all';
+$('collTabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (!b) return; collTab = b.dataset.tab; drawColl(); };
 const CTYPES = ['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Land', 'Legendary'];
 $('collTypes').innerHTML = CTYPES.map(t => `<button class="chip" data-t="${t}">${t}</button>`).join('');
 $('collTypes').onclick = e => { const b = e.target.closest('button'); if (!b) return; const t = b.dataset.t; collType.has(t) ? collType.delete(t) : collType.add(t); b.classList.toggle('on'); drawColl(); };
@@ -1329,6 +1358,11 @@ function drawColl(){
   $('collLook').querySelectorAll('[data-look]').forEach(x => x.classList.toggle('on', x.dataset.look === look));
   $('collFiltBtn').textContent = collColor.size || collType.size ? `Filters (${collColor.size + collType.size})` : 'Filters';
   let rows = Object.entries(src).map(([n, q]) => ({ n, q, c: info(n) }));
+  { const unset = n => (S.coll[n] || 0) > sumV(S.vers[n]);
+    const nUnset = rows.filter(r => unset(r.n)).length;
+    if (collTab === 'unset' && !nUnset) collTab = 'all';
+    $('collTabs').innerHTML = `<button class="chip ${collTab === 'all' ? 'on' : ''}" data-tab="all">All cards</button><button class="chip ${collTab === 'unset' ? 'on' : ''}" data-tab="unset">No version set · ${nUnset}</button>`;
+    if (collTab === 'unset') rows = rows.filter(r => unset(r.n)); }
   if (f) rows = rows.filter(r => norm(r.n + ' ' + r.c.type).includes(f));
   if (collColor.size) rows = rows.filter(r => { const ci = r.c.ci.length ? r.c.ci : ['C']; return [...collColor].every(c => ci.includes(c)); });
   if (collType.size) rows = rows.filter(r => [...collType].every(t => new RegExp('\\b' + t + '\\b').test(r.c.type || '')));
