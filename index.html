@@ -465,6 +465,8 @@ applyTheme();
 S.coll ||= {}; S.decks ||= []; S.vers ||= {}; S.binders ||= []; S.collView ||= 'all';
 if (S.v !== 2){ S.autoAdd = false; S.v = 2; }   // confirm screen is the default now
 const save = () => store.set('ds_state', S);
+window.addEventListener('error', e => { try { toast('Error: ' + String(e.message || e.error).slice(0, 120)); } catch {} });
+window.addEventListener('unhandledrejection', e => { try { toast('Error: ' + String(e.reason?.message || e.reason).slice(0, 120)); } catch {} });
 // ---------- Backups: everything (cards, versions, binders, decks, settings) in one file ----------
 try { navigator.storage?.persist?.(); } catch {}   // ask the phone not to clear app storage on its own
 function backupBlob(){ return new Blob([JSON.stringify({ app:'DeckScans', v:2, saved:new Date().toISOString(), state:S }, null, 1)], { type:'application/json' }); }
@@ -1604,6 +1606,16 @@ function renderDeck(){
   drawDeck();
 }
 function drawDeck(){
+  try { drawDeck0(); }
+  catch (e){
+    console.error(e);
+    const d = deckById(openDeckId);
+    const msg = `${e?.message || e}`.slice(0, 200), at = String(e?.stack || '').split('\n').slice(1, 3).join(' ').replace(/https?:\/\/[^ )]+\//g, '').slice(0, 200);
+    $('dCards').innerHTML = `<div class="card" style="padding:12px;border:1px solid var(--bad)"><b>Deck screen error</b><p class="small" style="user-select:text;-webkit-user-select:text">${esc(msg)}<br><span class="dim">${esc(at)}</span></p><p class="small dim">Copy this and send it to me. Your cards are fine — here they are:</p>
+      <textarea readonly style="min-height:160px">${esc(d ? [...d.cmd.map(n => '1 ' + n + ' (commander)'), ...Object.entries(d.cards).map(([n, q]) => q + ' ' + n)].join('\n') : '')}</textarea></div>`;
+  }
+}
+function drawDeck0(){
   const d = deckById(openDeckId); if (!d) return;
   $('dName').textContent = d.name;
   d.got ||= {};
