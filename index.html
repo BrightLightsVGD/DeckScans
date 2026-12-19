@@ -242,6 +242,7 @@ section.view.on{display:block}
     <button class="sm" id="binderBtn">New binder</button>
     <button class="sm" id="collMenu" aria-label="More">⋯</button>
   </div>
+  <div id="bkBanner" class="hide" style="border:1px solid var(--accent);border-radius:10px;padding:10px;margin:0 0 10px"><b>Back up your cards</b><p class="small dim" style="margin:4px 0 8px" id="bkWhy"></p><div class="row"><button class="pri grow" id="bkNow">Back up now</button><button class="grow" id="bkLater">Later</button></div></div>
   <p class="collSum"><b id="cTotal">0</b> cards · <b id="cUnique">0</b> unique · <b id="cDecks">0</b> <span id="cDecksL">decks</span></p>
   <div class="card collTools">
     <div class="search-wrap">
@@ -464,6 +465,35 @@ applyTheme();
 S.coll ||= {}; S.decks ||= []; S.vers ||= {}; S.binders ||= []; S.collView ||= 'all';
 if (S.v !== 2){ S.autoAdd = false; S.v = 2; }   // confirm screen is the default now
 const save = () => store.set('ds_state', S);
+// ---------- Backups: everything (cards, versions, binders, decks, settings) in one file ----------
+try { navigator.storage?.persist?.(); } catch {}   // ask the phone not to clear app storage on its own
+function backupBlob(){ return new Blob([JSON.stringify({ app:'DeckScans', v:2, saved:new Date().toISOString(), state:S }, null, 1)], { type:'application/json' }); }
+async function backupNow(){
+  const t = new Date(), fn = `deckscans-backup-${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}.json`;
+  const file = new File([backupBlob()], fn, { type:'application/json' });
+  let ok = false;
+  try { if (navigator.canShare?.({ files:[file] })){ await navigator.share({ files:[file], title:'DeckScans backup' }); ok = true; } }
+  catch (e){ if (e?.name === 'AbortError') return false; }
+  if (!ok){ const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+  S.lastBackup = Date.now(); S.chgSince = 0; save(); try { render(); } catch {}
+  toast('Backup saved — keep it in Files'); return true;
+}
+function restoreFrom(j){
+  const st = j.state || j;   // v2 = whole app, v1 = coll/vers/decks
+  if (!st.coll || !st.decks) throw 0;
+  if (j.state){ for (const k of Object.keys(S)) delete S[k]; Object.assign(S, st); }
+  else { S.coll = st.coll; S.vers = st.vers || {}; S.decks = st.decks; }
+  S.lastBackup = Date.now(); S.chgSince = 0; save(); try { applyTheme(); } catch {} render();
+}
+function pickRestore(){
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = async () => { const f = inp.files[0]; if (!f) return;
+    try { const j = JSON.parse(await f.text()); (j.state || j).coll || (() => { throw 0; })();
+      confirmSheet('Restore backup?', `This replaces everything in the app with the backup from ${j.saved ? new Date(j.saved).toLocaleDateString() : 'that file'}.`, 'Restore', () => { restoreFrom(j); toast('Backup restored'); });
+    } catch { toast('That file isn’t a DeckScans backup'); } };
+  inp.click();
+}
+const needBackup = () => Object.keys(S.coll || {}).length && (!S.lastBackup || Date.now() - S.lastBackup > 7 * 864e5 || (S.chgSince || 0) >= 25);
 let CARDS = store.get('ds_cards', {});      // name -> trimmed card info
 const saveCards = () => store.set('ds_cards', CARDS);
 
@@ -757,6 +787,7 @@ const sumV = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
 const deckById = id => S.decks.find(d => d.id === id);
 // ver = { set, cn, fin } or null when the version isn't known
 function addTo(target, name, n = 1, ver = null){
+  S.chgSince = (S.chgSince || 0) + Math.abs(n);
   if (String(target).startsWith('bnd:')){   // a binder: the card goes in the collection AND the binder
     const b = binderById(target.slice(4));
     addTo('coll', name, n, ver);
@@ -1347,14 +1378,19 @@ let collFiltT = 0;
 $('collFilter').oninput = () => { clearTimeout(collFiltT); collFiltT = setTimeout(drawColl, 180); };
 $('collSort').onchange = () => { S.collSort = $('collSort').value; save(); drawColl(); };
 let collType = new Set(), collTab = 'all';
+$('bkNow').onclick = () => backupNow();
+$('bkLater').onclick = () => { S.bkSnooze = Date.now() + 864e5; save(); render(); };
 $('collTabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (!b) return; collTab = b.dataset.tab; drawColl(); };
 const CTYPES = ['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Land', 'Legendary'];
 $('collTypes').innerHTML = CTYPES.map(t => `<button class="chip" data-t="${t}">${t}</button>`).join('');
 $('collTypes').onclick = e => { const b = e.target.closest('button'); if (!b) return; const t = b.dataset.t; collType.has(t) ? collType.delete(t) : collType.add(t); b.classList.toggle('on'); drawColl(); };
 $('collFiltBtn').onclick = () => { $('collFilters').classList.toggle('hide'); $('collFiltBtn').classList.toggle('on', !$('collFilters').classList.contains('hide')); };
 $('collLook').onclick = e => { const b = e.target.closest('[data-look]'); if (!b) return; S.collLook = b.dataset.look; save(); drawColl(); };
-$('collMenu').onclick = () => {
-  sheet(`<h2>Collection</h2><div style="display:grid;gap:8px"><button id="cmAI">Ask an AI about my cards</button><button id="cmExp">Export / backup / add a list</button><button id="cmLand">Basic land art — pick the ones you own</button>
+$('collMenu').onclick = () => { setTimeout(() => {
+    const on = (id, f) => { const el = $(id); if (el) el.onclick = f; };
+    on('cmBk', () => { closeSheet(); backupNow(); }); on('cmRs', () => { closeSheet(); pickRestore(); });
+    on('cmImp', () => importCollSheet()); }, 0);
+  sheet(`<h2>Collection</h2><div style="display:grid;gap:8px"><button id="cmAI">Ask an AI about my cards</button><button id="cmBk">Back up now (save file)</button><button id="cmRs">Restore from backup file</button><button id="cmImp">Import cards (paste a list or export)</button><button id="cmExp">Export</button><button id="cmLand">Basic land art — pick the ones you own</button>
     <h4 style="margin:10px 0 0">Look</h4>
     <div class="chips"><button class="chip ${(S.theme || 'pip') === 'pip' ? 'on' : ''}" data-th="pip">Pip-Boy terminal</button><button class="chip ${S.theme === 'classic' ? 'on' : ''}" data-th="classic">Classic</button></div>
     ${(S.theme || 'pip') === 'pip' ? `<label class="toggle"><input type="checkbox" id="cmArt" ${S.pipArt ? 'checked' : ''}> Tint card pictures green too</label>` : ''}</div>`);
@@ -1391,6 +1427,8 @@ function drawColl(){
   if (b){ const loose = Object.entries(S.coll).reduce((a, [n, q]) => a + q - S.binders.reduce((x, y) => x + (y.cards[n] || 0), 0), 0); $('cDecks').textContent = Math.max(0, loose); $('cDecksL').textContent = 'not in a binder'; }
   else { $('cDecks').textContent = S.decks.length; $('cDecksL').textContent = 'decks'; }
   if (S.collSort && $('collSort').value !== S.collSort) $('collSort').value = S.collSort;
+  { const show = needBackup() && !(S.bkSnooze > Date.now()); $('bkBanner').classList.toggle('hide', !show);
+    if (show) $('bkWhy').textContent = `${S.lastBackup ? `Last backup ${Math.round((Date.now() - S.lastBackup) / 864e5)} days ago · ${S.chgSince || 0} changes since.` : 'No backup yet.'} Removing the Home Screen icon or clearing website data deletes everything — a backup file in Files can bring it all back.`; }
   const f = norm($('collFilter').value), sort = $('collSort').value, look = S.collLook || 'list';
   $('collLook').querySelectorAll('[data-look]').forEach(x => x.classList.toggle('on', x.dataset.look === look));
   $('collFiltBtn').textContent = collColor.size || collType.size ? `Filters (${collColor.size + collType.size})` : 'Filters';
@@ -1966,7 +2004,22 @@ async function copyText(ta){
 }
 
 /* ---------- Import a pasted list ---------- */
+// turn a CSV export with a header row into "2 Name (SET) 123 *F*" lines
+function csvToList(text){
+  const rows = text.split(/\r?\n/).filter(l => l.trim()); if (rows.length < 2) return null;
+  const cell = l => { const o = []; let c = '', q = false; for (let i = 0; i < l.length; i++){ const ch = l[i]; if (q){ if (ch === '"' && l[i + 1] === '"'){ c += '"'; i++; } else if (ch === '"') q = false; else c += ch; } else if (ch === '"') q = true; else if (ch === ',' || ch === ';' || ch === '\t'){ o.push(c); c = ''; } else c += ch; } o.push(c); return o.map(x => x.trim()); };
+  const h = cell(rows[0]).map(x => x.toLowerCase());
+  const col = (...ks) => h.findIndex(x => ks.includes(x));
+  const iN = col('name', 'card name', 'card'), iQ = col('count', 'quantity', 'qty', 'amount'), iS = col('edition', 'set', 'set code', 'edition code'), iC = col('collector number', 'collector #', 'number', 'cn', 'card number'), iF = col('foil', 'finish', 'printing');
+  if (iN < 0) return null;
+  return rows.slice(1).map(r => { if (!/[,;\t]/.test(r)) return r;   // a plain "2 Sol Ring" line mixed in
+    const c = cell(r); const nm = c[iN]; if (!nm) return '';
+    const q = +c[iQ] || 1, st = iS >= 0 ? c[iS] : '', cn = iC >= 0 ? c[iC] : '', f = iF >= 0 ? String(c[iF]).toLowerCase() : '';
+    const fin = /etch/.test(f) ? ' *E*' : /foil|^true$|^yes$|^1$/.test(f) && !/non/.test(f) ? ' *F*' : '';
+    return `${q} ${nm}${st && cn && /^[a-z0-9]{2,6}$/i.test(st) ? ` (${st}) ${cn}` : ''}${fin}`; }).join('\n');
+}
 function parseList(text){
+  if (/^[^\n]*name[^\n]*[,;\t]/i.test(text.trim())){ const t = csvToList(text.trim()); if (t) text = t; }
   const out = { cmd:[], cards:{}, unknown:[], vers:{} };   // vers: name -> [{ set, cn, fin, q }]
   let section = 'deck';
   for (let raw of text.split(/\r?\n/)){
@@ -1991,6 +2044,23 @@ function parseList(text){
     if (vm && vm[2]) (out.vers[real] ||= []).push({ set: vm[1].toLowerCase(), cn: vm[2], fin, q: isCmd ? 1 : q });
   }
   return out;
+}
+function importCollSheet(){
+  sheet(`<h2>Import cards</h2><p class="small dim" style="margin-top:0">Paste a list, a DeckScans export, or a CSV from Moxfield, Archidekt, ManaBox, Deckbox… Set and number lines like <b>2 Sol Ring (C21) 263 *F*</b> keep your exact version.</p>
+    <textarea id="icTxt" placeholder="4 Lightning Bolt&#10;1 Bruvac the Grandiloquent (SDS) 8" style="min-height:140px"></textarea>
+    <div class="row" style="margin-top:8px"><button class="grow" id="icFile">Choose a file</button><button class="pri grow" id="icGo">Add to collection</button></div><p class="small dim" id="icMsg"></p>`);
+  $('icFile').onclick = () => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt,.json,text/*,application/json';
+    inp.onchange = async () => { const f = inp.files[0]; if (!f) return; const t = await f.text();
+      try { const j = JSON.parse(t); if ((j.state || j).coll){ closeSheet(); confirmSheet('Restore backup?', 'That file is a full DeckScans backup. Restore it? This replaces everything in the app.', 'Restore', () => { restoreFrom(j); toast('Backup restored'); }); return; } } catch {}
+      $('icTxt').value = t; $('icMsg').textContent = `Loaded ${f.name}`; }; inp.click(); };
+  $('icGo').onclick = async () => {
+    const txt = $('icTxt').value; if (!txt.trim()) return;
+    $('icMsg').textContent = 'Reading…';
+    const p = parseList(txt); await ensureCards([...Object.keys(p.cards), ...p.cmd]);
+    const k = addListToColl(p), nv = Object.keys(p.vers).length;
+    closeSheet(); render(); toast(`Added ${k} cards${nv ? ` · ${nv} with their version` : ''}${p.unknown.length ? ` · couldn't find ${p.unknown.length}` : ''}`);
+    if (p.unknown.length) setTimeout(() => sheet(`<h2>Not found</h2><p class="small dim">These lines didn't match a card:</p><textarea readonly style="min-height:140px">${esc(p.unknown.join('\n'))}</textarea>`), 400);
+  };
 }
 function addListToColl(p){
   let k = 0;
@@ -2185,7 +2255,7 @@ function collExportSheet(){
       <div class="row" style="margin-top:10px"><button class="pri grow" id="ceCopy">Copy</button></div>
       <h2 style="margin-top:22px">Backup</h2>
       <p class="small dim" style="margin-top:0">Your cards and decks are saved on this phone only. Save a backup file now and then so you never lose them.</p>
-      <div class="row"><button class="grow" id="bkSave">Save backup file</button><button class="grow" id="bkLoad">Restore backup</button></div>
+      <div class="row"><button class="grow" id="bkSave">Save backup file</button><span id="bkSave0" class="hide"></span><button class="grow" id="bkLoad">Restore backup</button></div>
       <input type="file" id="bkIn" accept=".json,application/json" class="hide">
       <h2 style="margin-top:22px">Add a list to collection</h2>
       <textarea id="ciTxt" placeholder="4 Lightning Bolt&#10;1 Sol Ring" style="min-height:110px"></textarea>
@@ -2193,13 +2263,14 @@ function collExportSheet(){
       <button class="danger" id="ceClear" style="margin-top:22px;width:100%">Empty my collection</button>`);
     $('sheetBody').querySelector('.seg').onclick = e => { const b = e.target.closest('button'); if (b){ mode = b.dataset.m; draw(); } };
     $('ceCopy').onclick = () => copyText($('ceTxt'));
-    $('bkSave').onclick = () => {
+    $('bkSave').onclick = () => backupNow();
+    $('bkSave0').onclick = () => {
       const blob = new Blob([JSON.stringify({ app:'DeckScans', v:1, saved:new Date().toISOString(), coll:S.coll, vers:S.vers, decks:S.decks }, null, 1)], { type:'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       const t = new Date(); a.download = `deckscans-backup-${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}.json`;
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     };
-    $('bkLoad').onclick = () => $('bkIn').click();
+    $('bkLoad').onclick = () => pickRestore();
     $('bkIn').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       try { const j = JSON.parse(await f.text()); if (!j.coll || !j.decks) throw 0;
@@ -2243,7 +2314,7 @@ async function loadVersionArt(names){
   for (const n of need.slice(0, 120)) await printings(n);
 }
 window.DS = { addTo, openConfirm, isIllegal, companionIssues, artFor, loadVersionArt, shown: shownName, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
-  ensureCards, go, view: () => view, fmt: (k, d) => FORMATS[k].make(d), cardSheet: (n, c) => cardSheet(n, c), sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
+  ensureCards, go, view: () => view, backupBlob, restoreFrom, fmt: (k, d) => FORMATS[k].make(d), cardSheet: (n, c) => cardSheet(n, c), sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }
 </script>
