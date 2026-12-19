@@ -1866,20 +1866,25 @@ function checklistProgress(d){
 
 /* ---------- Tokens the deck can make ---------- */
 let TOK = store.get('ds_tokens', {});   // token id -> { name, type, img, sm }
-const tokLoading = new Set();
+const tokLoading = new Set(), tokTried = new Set();
+// returns true only if something new arrived (so callers never redraw in a loop)
 async function loadTokens(ids){
-  const need = ids.filter(id => !TOK[id] && !tokLoading.has(id)); if (!need.length) return;
+  const need = ids.filter(id => !TOK[id] && !tokLoading.has(id) && !tokTried.has(id)); if (!need.length) return false;
+  need.forEach(id => { tokLoading.add(id); tokTried.add(id); });
+  let got = 0;
   need.forEach(id => tokLoading.add(id));
   for (let i = 0; i < need.length; i += 75){
     try {
       const r = await fetch(API + '/cards/collection', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ identifiers: need.slice(i, i + 75).map(id => ({ id })) }) });
       const j = await r.json();
       for (const c of j.data || []){ const f = c.card_faces?.[0] || {}, im = c.image_uris || f.image_uris || {};
-        TOK[c.id] = { name:c.name, type:c.type_line || f.type_line || '', img:im.normal || '', sm:im.small || '', art:im.art_crop || '', pt: c.power != null ? `${c.power}/${c.toughness}` : '' }; }
+        TOK[c.id] = { name:c.name, type:c.type_line || f.type_line || '', img:im.normal || '', sm:im.small || '', art:im.art_crop || '', pt: c.power != null ? `${c.power}/${c.toughness}` : '' }; got++; }
     } catch (e){ console.warn(e); }
     await sleep(110);
   }
-  try { localStorage.setItem('ds_tokens', JSON.stringify(TOK)); } catch {}
+  need.forEach(id => tokLoading.delete(id));
+  if (got) try { localStorage.setItem('ds_tokens', JSON.stringify(TOK)); } catch {}
+  return got > 0;
 }
 function drawTokens(d){
   const by = new Map();   // token key -> { ids, makers }
@@ -1891,7 +1896,7 @@ function drawTokens(d){
   }
   const list = [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
   const missing = list.filter(t => !TOK[t.id]).map(t => t.id);
-  if (missing.length) loadTokens(missing).then(() => { if (view === 'deck' && openDeckId === d.id) drawTokens(d); });
+  if (missing.length) loadTokens(missing).then(more => { if (more && view === 'deck' && openDeckId === d.id) drawTokens(d); });
   $('dTokens').innerHTML = list.length ? list.map(t => { const T = TOK[t.id] || {};
     return `<div class="crow" data-id="${esc(t.id)}">${T.art ? `<img src="${esc(T.art)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
       <div class="t" data-act="tok"><b>${esc(T.name || t.name)}${T.pt ? ` <span class="small dim">${esc(T.pt)}</span>` : ''}</b><span>${esc(T.type || 'Token')} · made by ${esc([...t.makers].join(', '))}</span></div></div>`; }).join('')
