@@ -630,6 +630,13 @@ function flavorOf(n, k){
   return '';
 }
 const shownName = n => info(n).shown || n;
+// every other printed name a card has (Bruvac -> ["Spock, Completely Logical"])
+let OTHERNAMES = null;
+function otherNames(n){
+  if (!OTHERNAMES && Object.keys(ALIAS).length){ OTHERNAMES = {}; for (const [fl, a] of Object.entries(ALIAS)) (OTHERNAMES[a.n] ||= []).push(fl); }
+  return OTHERNAMES?.[n] || [];
+}
+const verName = (n, v) => flavorOf(n, vkey(v));
 const byShown = (a, b) => shownName(a).localeCompare(shownName(b));
 const aiName = n => { const s2 = shownName(n); return s2 !== n ? `${s2} (${n})` : n; };   // for AIs: printed name + real name
 const info = n => {
@@ -1249,10 +1256,12 @@ async function versionPicker(name, current, cb){
   const list = await printings(name);
   if (!$('vpGrid')) return;
   $('vpMsg').textContent = list.length ? `${list.length} version${list.length === 1 ? '' : 's'}. Tap yours, then pick the finish.` : 'Couldn\'t load versions — check your connection.';
+  const ownQ = p => Object.entries(S.vers[name] || {}).reduce((a, [k, q]) => { const v = vparse(k); return a + (v.set === p.set && v.cn === p.cn ? q : 0); }, 0);
+  list.sort((a, b) => (ownQ(b) > 0) - (ownQ(a) > 0));
   let sel = current ? list.findIndex(p => p.set === current.set && p.cn === current.cn) : -1, fin = current?.fin || 'nonfoil';
   if (sel < 0 && HINT[name]){ const i = list.findIndex(p => HINT[name].prints.some(([st, cn]) => p.set === st && p.cn === cn)); if (i >= 0){ const [p] = list.splice(i, 1); list.unshift(p); sel = 0; $('vpMsg').textContent = `${HINT[name].flavor} is a printing of ${name} — it's selected.`; } }
   const draw = () => {
-    $('vpGrid').innerHTML = list.map((p, i) => `<button class="vp ${i === sel ? 'on' : ''}" data-i="${i}"><img src="${esc(p.sm)}" alt="" loading="lazy"><span>${esc(p.set.toUpperCase())} #${esc(p.cn)}</span><small>${esc(p.fl ? p.fl + ' · ' : '')}${esc(p.sn)}</small></button>`).join('')
+    $('vpGrid').innerHTML = list.map((p, i) => `<button class="vp ${i === sel ? 'on' : ''}" data-i="${i}"><img src="${esc(p.sm)}" alt="" loading="lazy"><span>${esc(p.set.toUpperCase())} #${esc(p.cn)}</span>${ownQ(p) ? `<small style="color:var(--accent)">You own ${ownQ(p)}</small>` : ''}<small>${esc(p.fl ? p.fl + ' · ' : '')}${esc(p.sn)}</small></button>`).join('')
       + (sel >= 0 ? '' : '');
     let bar = $('vpBar');
     if (sel >= 0){
@@ -1387,10 +1396,13 @@ function drawColl(){
   $('collFiltBtn').textContent = collColor.size || collType.size ? `Filters (${collColor.size + collType.size})` : 'Filters';
   let rows = Object.entries(src).map(([n, q]) => ({ n, q, c: info(n) }));
   { const unset = n => (S.coll[n] || 0) > sumV(S.vers[n]);
-    const nUnset = rows.filter(r => unset(r.n)).length;
-    if (collTab === 'unset' && !nUnset) collTab = 'all';
-    $('collTabs').innerHTML = `<button class="chip ${collTab === 'all' ? 'on' : ''}" data-tab="all">All cards</button><button class="chip ${collTab === 'unset' ? 'on' : ''}" data-tab="unset">No version set · ${nUnset}</button>`;
-    if (collTab === 'unset') rows = rows.filter(r => unset(r.n)); }
+    // cards that are also printed under another name, where none of your copies is saved as that printing
+    const alt = n => otherNames(n).length && !Object.keys(S.vers[n] || {}).some(k => flavorOf(n, k));
+    const nUnset = rows.filter(r => unset(r.n)).length, nAlt = rows.filter(r => alt(r.n)).length;
+    if (collTab === 'unset' && !nUnset || collTab === 'alt' && !nAlt) collTab = 'all';
+    $('collTabs').innerHTML = `<button class="chip ${collTab === 'all' ? 'on' : ''}" data-tab="all">All cards</button><button class="chip ${collTab === 'unset' ? 'on' : ''}" data-tab="unset">No version set · ${nUnset}</button>${nAlt ? `<button class="chip ${collTab === 'alt' ? 'on' : ''}" data-tab="alt">Has another name · ${nAlt}</button>` : ''}`;
+    if (collTab === 'unset'){ rows = rows.filter(r => unset(r.n)); for (const r of rows) r.note = `${(S.coll[r.n] || 0) - sumV(S.vers[r.n])} with no version — tap to set`; }
+    if (collTab === 'alt'){ rows = rows.filter(r => alt(r.n)); for (const r of rows) r.note = `Also printed as ${otherNames(r.n).join(', ')} — is yours one of these?`; } }
   if (f) rows = rows.filter(r => norm((r.c.shown || r.n) + ' ' + r.n + ' ' + r.c.type).includes(f));
   for (const r of rows) r.s = r.c.shown || r.n;
   if (collColor.size) rows = rows.filter(r => { const ci = r.c.ci.length ? r.c.ci : ['C']; return [...collColor].every(c => ci.includes(c)); });
@@ -1406,7 +1418,7 @@ function drawColl(){
   const rowHtml = r => `
     <div class="crow ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}">
       ${thumb(r.c)}
-      <div class="t" data-act="open"><b>${esc(r.c.shown || r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span></div>
+      <div class="t" data-act="open"><b>${esc(r.c.shown || r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span>${r.note ? `<span class="small" style="display:block;color:var(--accent)">${esc(r.note)}</span>` : ''}</div>
       <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>
     </div>`;
   const gridHtml = r => `<button class="gc ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}" data-act="open">${r.c.img || r.c.sm ? `<img src="${esc(r.c.sm || r.c.img)}" alt="${esc(r.c.shown || r.n)}" loading="lazy">` : `<div class="ph">${esc(r.c.shown || r.n)}</div>`}${r.q > 1 ? `<span class="q">×${r.q}</span>` : ''}</button>`;
@@ -1825,7 +1837,7 @@ function cardSheet(name, ctx, isCmd = false){
   const c = info(name), d = ctx !== 'coll' ? deckById(ctx) : null;
   const have = S.coll[name] || 0, vs = S.vers[name] || {}, unset = have - sumV(vs);
   const dv = d?.ver?.[name], dp = dv && findPrint(name, dv);
-  const shown = dp?.img || (Object.keys(vs).length === 1 && findPrint(name, vparse(Object.keys(vs)[0]))?.img) || c.img;
+  const shown = dp?.img || c.img;   // info() already gives your most-owned version's picture
   sheet(`${shown ? `<img class="bigCard" src="${esc(shown)}" alt="${esc(name)}">` : ''}
     <h2>${esc(shownName(name))}</h2>${shownName(name) !== name ? `<p class="small dim" style="margin:-6px 0 6px">Plays as ${esc(name)}</p>` : ''}
     <div class="small dim">${esc(costText(c.cost))} · ${esc(c.type)} ${c.legal !== 'legal' ? `· <b style="color:var(--bad)">${c.legal === 'banned' ? 'Banned in Commander' : 'Not legal in Commander'}</b>` : ''}</div>
@@ -1837,8 +1849,9 @@ function cardSheet(name, ctx, isCmd = false){
         : `<button class="grow sm" id="sSwap">Swap for another card</button>${c.canCmd ? '<button class="grow sm" id="sMkCmd">Make commander</button>' : ''}${isCompanion(c) ? '<button class="grow sm" id="sMkComp">Make companion</button>' : ''}<button class="grow sm danger" id="sDeckDel">Remove</button>`}
       </div>` : ''}
     <h3 style="font:600 13px Inter;color:var(--dim);margin:14px 0 2px">In your collection: <b style="color:var(--ink)">${have}</b></h3>
-    <div id="sVers">${Object.entries(vs).map(([k, q]) => { const pp = findPrint(name, vparse(k)); return `<div class="vrow" data-k="${esc(k)}">${pp?.sm ? `<img src="${esc(pp.sm)}" alt="" style="width:40px;border-radius:4px" loading="lazy">` : ''}<span class="grow">${vtag(vparse(k))}${pp ? `<br><span class="small dim">${esc(pp.sn)}</span>` : ''}</span>
+    <div id="sVers">${Object.entries(vs).map(([k, q]) => { const pp = findPrint(name, vparse(k)), im = pp?.img ? pp : verImgs(name, k), fl = flavorOf(name, k); return `<div class="vrow" data-k="${esc(k)}"><img src="${esc(im.sm || im.img)}" data-big="${esc(im.img || im.sm)}" alt="" style="width:46px;border-radius:4px" loading="lazy"><span class="grow">${fl ? `<b>${esc(fl)}</b><br>` : ''}${vtag(vparse(k))}${pp ? `<br><span class="small dim">${esc(pp.sn)}</span>` : ''}</span><button class="sm ghost" data-a="move" aria-label="Move one copy to another version">⇄</button>
         <div class="qty"><button data-a="dec" aria-label="Remove one">−</button><output>${q}</output><button data-a="inc" aria-label="Add one">+</button></div></div>`; }).join('')}
+      ${Object.keys(vs).length ? `<p class="small dim" style="margin:2px 0 6px">Tap a picture to see it big · ⇄ moves one copy to another version</p>` : ''}
       ${unset > 0 ? `<div class="vrow" data-k=""><span class="grow small dim">${unset} with no version set</span><button class="sm" data-a="set">Set version</button>
         <div class="qty"><button data-a="dec" aria-label="Remove one">−</button><output>${unset}</output></div></div>` : ''}
     </div>
@@ -1850,8 +1863,13 @@ function cardSheet(name, ctx, isCmd = false){
   const again = () => cardSheet(name, ctx, isCmd);
   const on = (id, f) => { const el = $(id); if (el) el.onclick = f; };
   $('sVers').onclick = e => {
+    const pic = e.target.closest('img[data-big]'); if (pic){ window.showBig?.(pic.dataset.big); return; }
     const b = e.target.closest('button'), row = e.target.closest('.vrow'); if (!b || !row) return;
     const v = row.dataset.k ? vparse(row.dataset.k) : null;
+    if (b.dataset.a === 'move') return versionPicker(name, v, nv => {
+      const from = row.dataset.k, to = vkey(nv); if (from === to) return again();
+      const m = S.vers[name]; m[from]--; if (m[from] <= 0) delete m[from]; m[to] = (m[to] || 0) + 1;
+      save(); render(); toast(`Moved one copy to ${verName(name, nv) || vlabel(nv)}`); again(); });
     if (b.dataset.a === 'inc') addTo('coll', name, 1, v);
     if (b.dataset.a === 'dec') addTo('coll', name, -1, v);
     if (b.dataset.a === 'set') return versionPicker(name, null, nv => { S.vers[name] ||= {}; const k = vkey(nv); S.vers[name][k] = (S.vers[name][k] || 0) + 1; save(); render(); again(); });
@@ -1871,7 +1889,7 @@ function cardSheet(name, ctx, isCmd = false){
   on('sMkComp', () => { delete d.cards[name]; d.companion = name; save(); closeSheet(); render(); toast('Companion set — it starts outside the game'); });
   on('sUnComp', () => { d.companion = null; save(); closeSheet(); render(); });
   on('sDeckDel', () => { delete d.cards[name]; if (d.ver) delete d.ver[name]; save(); closeSheet(); render(); });
-  on('sToDeckGo', () => { addTo($('sToDeck').value, name, 1); toast(`Added to ${targetName($('sToDeck').value)}`); });
+  on('sToDeckGo', () => { const k = topKey(S.vers[name]); addTo($('sToDeck').value, name, 1, k ? vparse(k) : null); toast(`Added to ${targetName($('sToDeck').value)}`); });
   if (!c.type) ensureCards([name]).then(() => { if ($('sheet').classList.contains('on')) again(); });
   if (Object.keys(vs).length && !PR[name] && !cardSheet.tried?.has(name)){   // load version pictures once, then redraw
     (cardSheet.tried ||= new Set()).add(name);
@@ -1904,11 +1922,16 @@ function pickCommander(){
 
 /* ---------- Export ---------- */
 // One line of a decklist. withVer adds "(SET) 123 *F*" so the other app shows your exact printing.
+const vsuf = v => ` (${v.set.toUpperCase()}) ${v.cn}${v.fin === 'foil' ? ' *F*' : v.fin === 'etched' ? ' *E*' : ''}`;
 function line(d, n, q, x, withVer){
-  const v = d.ver?.[n];
-  return `${q}${x} ${n}` + (withVer && v ? ` (${v.set.toUpperCase()}) ${v.cn}${v.fin === 'foil' ? ' *F*' : v.fin === 'etched' ? ' *E*' : ''}` : '');
+  if (!withVer) return `${q}${x} ${n}`;
+  // split by the versions this deck holds (2 Spock + 1 original = two lines)
+  const vc = d.vc?.[n], out = []; let left = q;
+  if (vc) for (const [k, c] of Object.entries(vc)){ const t = Math.min(c, left); if (t > 0){ out.push(`${t}${x} ${n}${vsuf(vparse(k))}`); left -= t; } }
+  if (left > 0){ const v = d.ver?.[n] || (topKey(S.vers[n]) ? vparse(topKey(S.vers[n])) : null); out.push(`${left}${x} ${n}${v ? vsuf(v) : ''}`); }
+  return out.join('\n');
 }
-const lines = (d, x, withVer) => Object.entries(d.cards).sort((a, b) => a[0].localeCompare(b[0])).map(([n, q]) => line(d, n, q, x, withVer)).join('\n');
+const lines = (d, x, withVer) => Object.entries(d.cards).sort((a, b) => byShown(a[0], b[0])).map(([n, q]) => line(d, n, q, x, withVer)).join('\n');
 const cmdLines = (d, x, withVer, tag = '') => d.cmd.map(n => line(d, n, 1, x, withVer) + tag);
 const FORMATS = {
   moxfield: { label:'Moxfield', note:'Paste into Moxfield → Import. Includes set and number so your exact versions (and foils) carry over.',
@@ -2026,13 +2049,14 @@ function deckMenu(d){
 (() => {
   let lp = null, swallow = false;
   const big = src => {
-    const url = String(src).replace(/\/(small|normal|art_crop|border_crop)\//, '/large/');
+    const url = String(src).replace(/\/(small|normal|art_crop|border_crop)\//, '/large/').replace(/version=(small|normal|art_crop)/, 'version=large');
     document.getElementById('bigCard')?.remove();
     const d = document.createElement('div'); d.id = 'bigCard';
     const im = document.createElement('img'); im.alt = ''; im.src = url; im.onerror = () => { im.onerror = null; im.src = src; };
     d.appendChild(im); d.onclick = () => d.remove();
     document.body.appendChild(d);
   };
+  window.showBig = big;
   document.addEventListener('touchstart', e => {
     if (e.touches.length !== 1) return;
     const im = e.target.closest('img') || e.target.closest('.pc,.crow,.cmdCard,.vp')?.querySelector('img');
@@ -2142,7 +2166,7 @@ function aiSheet(){
   ensureCards(Object.keys(S.coll)).then(draw, draw);
 }
 function collExportSheet(){
-  const list = Object.entries(S.coll).sort((a, b) => a[0].localeCompare(b[0]));
+  const list = Object.entries(S.coll).sort((a, b) => byShown(a[0], b[0]));
   // one row per version you own, plus a row for copies with no version set
   const rows = [];
   for (const [n, q] of list){
@@ -2219,7 +2243,7 @@ async function loadVersionArt(names){
   for (const n of need.slice(0, 120)) await printings(n);
 }
 window.DS = { addTo, openConfirm, isIllegal, companionIssues, artFor, loadVersionArt, shown: shownName, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
-  ensureCards, go, view: () => view, sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
+  ensureCards, go, view: () => view, fmt: (k, d) => FORMATS[k].make(d), cardSheet: (n, c) => cardSheet(n, c), sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }
 </script>
