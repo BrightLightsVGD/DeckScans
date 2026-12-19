@@ -463,24 +463,35 @@ function exactName(s){
   const q = norm(s); if (!q) return null;
   let i = NAMES.findIndex(n => norm(n) === q);
   if (i < 0) i = FRONT.indexOf(q);
-  return i < 0 ? null : NAMES[i];
+  return i < 0 ? null : hintFor(NAMES[i]);
 }
 
 /* ---------- Load the full card name list (cached for 3 days) ---------- */
+// Printed alternate names (Secret Lair / Universes Beyond reskins like "Spock, Completely Logical" = Bruvac the Grandiloquent).
+// flavor.json: { printed name: { n: real name, p: [[set, collector #], …] } }, built from MTGJSON.
+let ALIAS = {};
+const canon = n => ALIAS[n]?.n || n;
+const HINT = {};      // real name -> the printings the flavor name points to (used to pick the version)
+function hintFor(n){ const a = ALIAS[n]; if (a) HINT[a.n] = { flavor: n, prints: a.p }; return canon(n); }
+async function loadAliases(){
+  try { const r = await fetch('flavor.json'); if (r.ok) ALIAS = await r.json(); } catch (e){ console.warn('flavor names', e); }
+}
+const withAliases = list => { const have = new Set(list); return [...list, ...Object.keys(ALIAS).filter(k => !have.has(k))]; };
 async function loadNames(){
+  await loadAliases();
   const cached = store.get('ds_names', null);
-  if (cached && cached.list?.length > 20000 && Date.now() - cached.t < 3 * 864e5){ buildIndex(cached.list); return; }
+  if (cached && cached.list?.length > 20000 && Date.now() - cached.t < 3 * 864e5){ buildIndex(withAliases(cached.list)); return; }
   try {
     $('bootBar').style.width = '15%';
     const r = await fetch(API + '/catalog/card-names');
     if (!r.ok) throw new Error('Scryfall said ' + r.status);
     $('bootBar').style.width = '70%';
     const j = await r.json();
-    buildIndex(j.data);
+    buildIndex(withAliases(j.data));
     store.set('ds_names', { t: Date.now(), list: j.data });
     $('bootBar').style.width = '100%';
   } catch (e){
-    if (cached?.list?.length){ buildIndex(cached.list); toast('Offline — using your saved card list'); return; }
+    if (cached?.list?.length){ buildIndex(withAliases(cached.list)); toast('Offline — using your saved card list'); return; }
     throw e;
   }
 }
@@ -566,11 +577,11 @@ function hookSearch(inputId, boxId, onPick){
   const inp = $(inputId), box = $(boxId);
   const show = () => {
     const list = suggest(inp.value);
-    box.innerHTML = list.map(n => `<button type="button" data-n="${esc(n)}">${esc(n)}</button>`).join('');
+    box.innerHTML = list.map(n => `<button type="button" data-n="${esc(n)}">${esc(n)}${ALIAS[n] ? ` <span class="dim">(${esc(ALIAS[n].n)})</span>` : ''}</button>`).join('');
   };
   inp.addEventListener('input', show);
   inp.addEventListener('keydown', e => { if (e.key === 'Enter'){ const f = box.querySelector('button'); if (f){ e.preventDefault(); f.click(); } } });
-  box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; onPick(b.dataset.n); inp.value = ''; box.innerHTML = ''; inp.blur(); });
+  box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; onPick(hintFor(b.dataset.n)); inp.value = ''; box.innerHTML = ''; inp.blur(); });
   document.addEventListener('click', e => { if (!box.contains(e.target) && e.target !== inp) box.innerHTML = ''; });
 }
 
@@ -588,11 +599,13 @@ function savePR(){
 }
 function trimPrint(c){
   const f = c.card_faces?.[0] || {}, im = c.image_uris || f.image_uris || {};
-  return { id:c.id, set:c.set, sn:c.set_name, cn:c.collector_number, fin:c.finishes?.length ? c.finishes : ['nonfoil'],
+  return { id:c.id, fl:c.flavor_name || c.card_faces?.[0]?.flavor_name || '', set:c.set, sn:c.set_name, cn:c.collector_number, fin:c.finishes?.length ? c.finishes : ['nonfoil'],
     img:im.normal || '', sm:im.small || '', art:im.art_crop || '', ill:c.illustration_id || f.illustration_id || c.id, rel:c.released_at || '' };
 }
 const prLoading = {};
 function printings(name){
+  // a cached list made before a reskin printing came out gets refreshed
+  if (PR[name] && HINT[name] && !PR[name].some(p => HINT[name].prints.some(([st, cn]) => p.set === st && p.cn === cn))) delete PR[name];
   if (PR[name]) return Promise.resolve(PR[name]);
   return prLoading[name] ||= (async () => {
     const out = [];
@@ -918,6 +931,7 @@ async function scanLoop(){
 }
 
 function handleRead({ text, matches }, grab){
+  { const seen = new Set(); matches = matches.map(m => ALIAS[m.name] ? Object.assign({}, m, { name: hintFor(m.name), flavor: m.name }) : m).filter(m => !seen.has(m.name) && seen.add(m.name)); }
   const top = matches[0];
   const ok = top && top.score >= .7 && lengthOK(top.read || text, top.name);
   if (!ok){
@@ -981,6 +995,7 @@ async function openConfirm(name, { alts = [], snap = null, auto = false } = {}){
   CF.list = [...det.cands, ...all.filter(p => !det.cands.includes(p))];
   CF.pos = 0;
   CF.chosen = ['exact', 'art', 'only'].includes(det.status);
+  { const h = HINT[name]; if (h){ const hit = CF.list.filter(p => h.prints.some(([st, cn]) => p.set === st && p.cn === cn)); if (hit.length){ CF.list = [...hit, ...CF.list.filter(p => !hit.includes(p))]; CF.chosen = true; det.msg = `${h.flavor} printing`; } } }
   CF.fin = CF.list[0]?.fin.includes('nonfoil') ? 'nonfoil' : (CF.list[0]?.fin[0] || 'nonfoil');
   // Auto-add only when the name AND the version are certain
   if (auto && S.autoAdd && CF.chosen && CF.list[0]?.fin.includes('nonfoil')){ commitConfirm(true); return; }
@@ -991,7 +1006,7 @@ function drawConfirm(){
   const p = CF.list[CF.pos], c = info(CF.name);
   $('cfName').textContent = CF.name;
   $('cfImg').src = p?.img || c.img || ''; $('cfImg').alt = CF.name;
-  $('cfSet').textContent = p ? `${p.sn} · ${p.set.toUpperCase()} #${p.cn}${p.rel ? ' · ' + p.rel.slice(0, 4) : ''}` : (CF.det ? '' : 'Working out the version…');
+  $('cfSet').textContent = p ? `${p.fl ? p.fl + ' · ' : ''}${p.sn} · ${p.set.toUpperCase()} #${p.cn}${p.rel ? ' · ' + p.rel.slice(0, 4) : ''}` : (CF.det ? '' : 'Working out the version…');
   const st = $('cfState');
   if (!CF.det){ st.className = 'wait'; st.textContent = 'Checking version…'; }
   else if (CF.chosen && CF.pos === 0){ st.className = 'ok'; st.textContent = CF.det.msg; }
@@ -1063,8 +1078,9 @@ async function versionPicker(name, current, cb){
   if (!$('vpGrid')) return;
   $('vpMsg').textContent = list.length ? `${list.length} version${list.length === 1 ? '' : 's'}. Tap yours, then pick the finish.` : 'Couldn\'t load versions — check your connection.';
   let sel = current ? list.findIndex(p => p.set === current.set && p.cn === current.cn) : -1, fin = current?.fin || 'nonfoil';
+  if (sel < 0 && HINT[name]){ const i = list.findIndex(p => HINT[name].prints.some(([st, cn]) => p.set === st && p.cn === cn)); if (i >= 0){ const [p] = list.splice(i, 1); list.unshift(p); sel = 0; $('vpMsg').textContent = `${HINT[name].flavor} is a printing of ${name} — it's selected.`; } }
   const draw = () => {
-    $('vpGrid').innerHTML = list.map((p, i) => `<button class="vp ${i === sel ? 'on' : ''}" data-i="${i}"><img src="${esc(p.sm)}" alt="" loading="lazy"><span>${esc(p.set.toUpperCase())} #${esc(p.cn)}</span><small>${esc(p.sn)}</small></button>`).join('')
+    $('vpGrid').innerHTML = list.map((p, i) => `<button class="vp ${i === sel ? 'on' : ''}" data-i="${i}"><img src="${esc(p.sm)}" alt="" loading="lazy"><span>${esc(p.set.toUpperCase())} #${esc(p.cn)}</span><small>${esc(p.fl ? p.fl + ' · ' : '')}${esc(p.sn)}</small></button>`).join('')
       + (sel >= 0 ? '' : '');
     let bar = $('vpBar');
     if (sel >= 0){
