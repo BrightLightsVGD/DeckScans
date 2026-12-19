@@ -630,6 +630,8 @@ function flavorOf(n, k){
   return '';
 }
 const shownName = n => info(n).shown || n;
+const byShown = (a, b) => shownName(a).localeCompare(shownName(b));
+const aiName = n => { const s2 = shownName(n); return s2 !== n ? `${s2} (${n})` : n; };   // for AIs: printed name + real name
 const info = n => {
   const base = baseInfo(n), k = ownedKey(n);
   if (!k) return base;
@@ -1133,7 +1135,7 @@ function alreadyHave(name, p){
 function drawConfirm(){
   if (!CF) return;
   const p = CF.list[CF.pos], c = info(CF.name);
-  $('cfName').textContent = CF.name;
+  $('cfName').textContent = p?.fl || CF.name;
   $('cfImg').src = p?.img || c.img || ''; $('cfImg').alt = CF.name;
   $('cfSet').textContent = p ? `${p.fl ? p.fl + ' · ' : ''}${p.sn} · ${p.set.toUpperCase()} #${p.cn}${p.rel ? ' · ' + p.rel.slice(0, 4) : ''}` : (CF.det ? '' : 'Working out the version…');
   const st = $('cfState');
@@ -1166,13 +1168,13 @@ function commitConfirm(auto = false){
   const p = CF.list[CF.pos];
   const ver = p ? { set:p.set, cn:p.cn, fin:CF.fin } : null;
   addTo(S.target, CF.name, CF.qty, ver);
-  history.unshift({ name:CF.name, target:S.target, ver, qty:CF.qty });
-  $('fName').textContent = CF.name;
+  history.unshift({ name:CF.name, shown:p?.fl || '', target:S.target, ver, qty:CF.qty });
+  $('fName').textContent = p?.fl || CF.name;
   $('fMeta').textContent = `${ver ? vlabel(ver) + ' · ' : ''}${CF.qty > 1 ? CF.qty + ' copies · ' : ''}${targetName(S.target)}`;
   $('fImg').src = p?.img || info(CF.name).img || '';
   $('fUndo').disabled = false;
   renderRecent();
-  toast(`${auto ? 'Auto-added' : 'Added'} ${CF.name}${ver ? ' (' + vlabel(ver) + ')' : ''}`);
+  toast(`${auto ? 'Auto-added' : 'Added'} ${p?.fl || CF.name}${ver ? ' (' + vlabel(ver) + ')' : ''}`);
   closeConfirm();
 }
 $('cfPrev').onclick = () => { if (!CF?.list.length) return; CF.pos = (CF.pos - 1 + CF.list.length) % CF.list.length; CF.chosen = true; drawConfirm(); };
@@ -1237,7 +1239,7 @@ function bulkHit(top, matches, grab){
   }).catch(() => {});
 }
 function renderRecent(){
-  $('recent').innerHTML = history.length ? history.slice(0, 30).map(h => `<li><span class="grow">${h.qty > 1 ? h.qty + '× ' : ''}${esc(h.name)}${h.ver ? ` <span class="small dim">${esc(vlabel(h.ver))}</span>` : ''}</span><span class="small dim">${esc(targetName(h.target))}</span></li>`).join('') : '<li class="dim small">No cards added yet.</li>';
+  $('recent').innerHTML = history.length ? history.slice(0, 30).map(h => `<li><span class="grow">${h.qty > 1 ? h.qty + '× ' : ''}${esc(h.shown || h.name)}${h.ver ? ` <span class="small dim">${esc(vlabel(h.ver))}</span>` : ''}</span><span class="small dim">${esc(targetName(h.target))}</span></li>`).join('') : '<li class="dim small">No cards added yet.</li>';
 }
 hookSearch('scanSearch', 'scanSugg', n => openConfirm(n));
 
@@ -1389,16 +1391,17 @@ function drawColl(){
     if (collTab === 'unset' && !nUnset) collTab = 'all';
     $('collTabs').innerHTML = `<button class="chip ${collTab === 'all' ? 'on' : ''}" data-tab="all">All cards</button><button class="chip ${collTab === 'unset' ? 'on' : ''}" data-tab="unset">No version set · ${nUnset}</button>`;
     if (collTab === 'unset') rows = rows.filter(r => unset(r.n)); }
-  if (f) rows = rows.filter(r => norm(r.n + ' ' + r.c.type).includes(f));
+  if (f) rows = rows.filter(r => norm((r.c.shown || r.n) + ' ' + r.n + ' ' + r.c.type).includes(f));
+  for (const r of rows) r.s = r.c.shown || r.n;
   if (collColor.size) rows = rows.filter(r => { const ci = r.c.ci.length ? r.c.ci : ['C']; return [...collColor].every(c => ci.includes(c)); });
   if (collType.size) rows = rows.filter(r => [...collType].every(t => new RegExp('\\b' + t + '\\b').test(r.c.type || '')));
   const colorKey = c => { const ci = c.ci || []; return ci.length === 0 ? 'Colorless' : ci.length > 1 ? 'Multicolor' : ({ W:'White', U:'Blue', B:'Black', R:'Red', G:'Green' })[ci[0]]; };
   const CORDER = ['White', 'Blue', 'Black', 'Red', 'Green', 'Multicolor', 'Colorless'];
-  rows.sort((a, b) => sort === 'cmc' ? a.c.cmc - b.c.cmc || a.n.localeCompare(b.n)
-    : sort === 'color' ? CORDER.indexOf(colorKey(a.c)) - CORDER.indexOf(colorKey(b.c)) || a.n.localeCompare(b.n)
-    : sort === 'qty' ? b.q - a.q || a.n.localeCompare(b.n)
-    : sort === 'type' ? typeOf(a.c.type).localeCompare(typeOf(b.c.type)) || a.n.localeCompare(b.n)
-    : a.n.localeCompare(b.n));
+  rows.sort((a, b) => sort === 'cmc' ? a.c.cmc - b.c.cmc || a.s.localeCompare(b.s)
+    : sort === 'color' ? CORDER.indexOf(colorKey(a.c)) - CORDER.indexOf(colorKey(b.c)) || a.s.localeCompare(b.s)
+    : sort === 'qty' ? b.q - a.q || a.s.localeCompare(b.s)
+    : sort === 'type' ? typeOf(a.c.type).localeCompare(typeOf(b.c.type)) || a.s.localeCompare(b.s)
+    : a.s.localeCompare(b.s));
   const group = sort === 'type' ? r => typeOf(r.c.type || '') : sort === 'color' ? r => colorKey(r.c) : null;
   const rowHtml = r => `
     <div class="crow ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}">
@@ -1576,7 +1579,7 @@ function drawDeck(){
   const order = ['Creature','Planeswalker','Battle','Instant','Sorcery','Artifact','Enchantment','Land','Other'];
   const bad = new Set(issues.map(i => i[1].split(/:| is | isn't /)[0]));
   $('dCards').innerHTML = Object.keys(d.cards).length ? order.filter(g => groups[g]).map(g => {
-    const rows = groups[g].sort((a, b) => a.c.cmc - b.c.cmc || a.n.localeCompare(b.n));
+    const rows = groups[g].sort((a, b) => a.c.cmc - b.c.cmc || (a.c.shown || a.n).localeCompare(b.c.shown || b.n));
     return `<div class="grp"><h3>${g === 'Other' ? 'Loading…' : g + (g === 'Sorcery' ? '' : '')} (${rows.reduce((a, r) => a + r.q, 0)})</h3>` + rows.map(r => {
       const have = S.coll[r.n] || 0, g = Math.min(r.q, d.got[r.n] || 0);
       if (hide && g >= r.q) return '';
@@ -2058,14 +2061,14 @@ function aiSheet(){
   const collRows = () => {
     const b = st.binder ? binderById(st.binder) : null;
     const src = b ? b.cards : S.coll;
-    return Object.keys(src).sort().filter(n => {
+    return Object.keys(src).sort(byShown).filter(n => {
       const c = info(n);
       if (st.colors.size){ const ci = c.ci?.length ? c.ci : ['C']; if (!ci.some(x => st.colors.has(x))) return false; }
       if (st.types.size && ![...st.types].some(t => new RegExp('\\b' + t + '\\b').test(c.type || ''))) return false;
       return true;
     }).map(n => {
       const q = src[n];
-      if (!st.vers) return `${q} ${n}`;
+      if (!st.vers) return `${q} ${aiName(n)}`;
       const vs = S.vers[n] || {};
       const parts = Object.entries(vs).map(([k, c]) => { const v = vparse(k); return `${c}x ${v.set.toUpperCase()} #${v.cn}${v.fin !== 'nonfoil' ? ' ' + v.fin : ''}`; });
       return `${q} ${n}${parts.length ? ` [${parts.join(', ')}]` : ''}`;
@@ -2084,7 +2087,7 @@ function aiSheet(){
     }
     for (const id of st.decks){
       const d = deckById(id); if (!d) continue;
-      blocks.push({ title: `MY DECK "${d.name}"`, lines: [...d.cmd.map(c => `1 ${c} (commander)`), ...Object.entries(d.cards).sort((a, b) => a[0].localeCompare(b[0])).map(([n, q]) => `${q} ${n}`)] });
+      blocks.push({ title: `MY DECK "${d.name}"`, lines: [...d.cmd.map(c => `1 ${aiName(c)} (commander)`), ...Object.entries(d.cards).sort((a, b) => byShown(a[0], b[0])).map(([n, q]) => `${q} ${aiName(n)}`)] });
     }
     // split into pieces that fit in one message each
     const lines = []; for (const b of blocks) lines.push('', `=== ${b.title} ===`, ...b.lines);
