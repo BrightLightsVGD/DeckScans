@@ -1012,7 +1012,21 @@ const cardPart = (card, x0, y0, x1, y1) => ({ x: card.x + card.w * x0, y: card.y
 
 const cleanText = t => String(t).replace(/[^A-Za-z ,'\-]+/g, ' ').replace(/\s+/g, ' ').trim();
 // Match OCR text, also trying it without the junk the mana symbols leave at the end ("Sol Ring oO")
+// word -> names containing it (built once), for fancy fonts where only some words read cleanly
+let WORDIDX = null;
+function wordClue(text){
+  if (!WORDIDX){ if (!NAMES.length) return null; WORDIDX = new Map(); for (const nm of NAMES) for (const w of new Set(norm(nm.split(' // ')[0]).split(/\s+/))) if (w.length >= 5){ let l = WORDIDX.get(w); if (!l) WORDIDX.set(w, l = []); if (l.length < 30) l.push(nm); } }
+  const hits = new Map();
+  for (const w of new Set(norm(text).split(/\s+/))){ if (w.length < 5) continue; const l = WORDIDX.get(w); if (!l || l.length > 25) continue; for (const nm of l) hits.set(nm, (hits.get(nm) || 0) + w.length); }
+  let best = null, bs = 0; for (const [nm, k] of hits) if (k > bs){ best = nm; bs = k; }
+  return best && lengthOK(text, best) ? { name: best, score: .8, read: text, clue: true } : null;
+}
 function matchText(text, n = 4){
+  const m0 = matchText0(text, n);
+  if ((m0[0]?.score || 0) < .78){ const c = wordClue(text); if (c && c.name !== m0[0]?.name) return [c, ...m0]; }
+  return m0;
+}
+function matchText0(text, n = 4){
   const a = fuzzy(text, n), cut = text.replace(/(\s+\S{1,2})+$/, '');
   const pick = (cut === text || cut.length < 3) ? a : ((fuzzy(cut, n)[0]?.score || 0) > (a[0]?.score || 0) ? fuzzy(cut, n) : a);
   pick.forEach(m => m.read = (pick === a ? text : cut));
@@ -1132,6 +1146,16 @@ async function scanLoop(){
         const gd = layoutGuide(), W = $('cam').clientWidth, H = $('cam').clientHeight;
         scanMode ^= 1;
         const r = await readCanvas(cropName(v, v.videoWidth, v.videoHeight, gd.name, W, H, .80, scanMode));
+        // name won't lock (showcase fonts, glare)? read the set + number at the bottom left instead
+        const good = r.matches[0]?.score >= .78;
+        if (good) colMiss = 0; else colMiss ||= Date.now();
+        if (!good && colMiss && Date.now() - colMiss > 1200 && Date.now() - colLast > 1400 && !paused){
+          colLast = Date.now();
+          const f = document.createElement('canvas'); f.width = v.videoWidth; f.height = v.videoHeight; f.getContext('2d').drawImage(v, 0, 0);
+          const card = toSrc(gd.card, v.videoWidth, v.videoHeight, W, H);
+          const hit = await readSetNumber(f, card, r.text);
+          if (hit && !paused){ colMiss = 0; lastAdded = { name: hit, seen: Date.now() }; ding(); setStatus(`Read the set + number → ${hit}`); openConfirm(hit, { snap: { frame: f, card } }); }
+        }
         if (!paused) handleRead(r, () => {
           // grab this exact frame to work out the version from
           const f = document.createElement('canvas'); f.width = v.videoWidth; f.height = v.videoHeight;
@@ -1145,7 +1169,33 @@ async function scanLoop(){
   }
 }
 
-const RECENT = [];
+const RECENT = []; let colMiss = 0, colLast = 0; const COLSEEN = new Map();
+// does a looked-up name share a word with what the name bar read? (stops a misread number adding the wrong card)
+function nameAgrees(nm, read){
+  const a = norm(read || '').split(/\s+/).filter(w => w.length >= 3), b = norm(nm.split(' // ')[0]).split(/\s+/).filter(w => w.length >= 3);
+  if (!a.length) return false;
+  return b.some(x => a.some(y => y === x || (x.length >= 5 && y.length >= 4 && (x.startsWith(y.slice(0, 4)) || y.startsWith(x.slice(0, 4))))));
+}
+async function readSetNumber(frame, card, read = ''){
+  try {
+    const w = await getWorker2();
+    let t = '';
+    for (const m of [1, 0]){ const { data } = await w.recognize(cropClean(frame, cardPart(card, .03, .875, .6, .985), 1400, m)); t += '\n' + String(data.text).toUpperCase(); }
+    t = t.replace(/(?<=\b[0-9O]{2,3})O|O(?=[0-9]{2,3}\b)/g, '0');
+    const nums = [...t.matchAll(/\b0*(\d{1,4})\b/g)].map(m => m[1]).filter(x => +x > 0);
+    const sets = [...t.matchAll(/\b([A-Z][A-Z0-9]{2,4})\b/g)].map(m => m[1]).filter(x => !/^(EN|ENG|TM|CBS|WIZARDS|THE|COAST|LLC|INC|ART)$/.test(x) && !/^\d+$/.test(x));
+    let tries = 0;
+    for (const st of sets.slice(0, 3)) for (const cn of nums.slice(0, 3)){ if (++tries > 5) return null;
+      const k = st + '|' + cn; if (COLSEEN.has(k)){ const h = COLSEEN.get(k); if (h && nameAgrees(h, read)) return h; continue; }
+      const r = await fetch(`${API}/cards/${st.toLowerCase()}/${cn}`);
+      if (!r.ok){ COLSEEN.set(k, null); continue; }
+      const c = await r.json(); const real = exactName(c.name) || c.name;
+      COLSEEN.set(k, real);
+      if (nameAgrees(real, read) || nameAgrees(c.flavor_name || '', read)) return real;
+    }
+  } catch (e){ console.warn(e); }
+  return null;
+}
 $('nameBox').addEventListener('click', () => { const n = lastRead.name; if (!n || paused) return; lastAdded = { name:n, seen:Date.now() }; $('nameBox').classList.remove('tapAdd'); ding(); openConfirm(n); });
 function handleRead({ text, matches }, grab){
   { const seen = new Set(); matches = matches.map(m => ALIAS[m.name] ? Object.assign({}, m, { name: hintFor(m.name), flavor: m.name }) : m).filter(m => !seen.has(m.name) && seen.add(m.name)); }
@@ -2445,7 +2495,7 @@ async function loadVersionArt(names){
   for (const n of need.slice(0, 120)) await printings(n);
 }
 window.DS = { addTo, openConfirm, isIllegal, companionIssues, artFor, loadVersionArt, shown: shownName, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
-  ensureCards, go, view: () => view, _scan: { cropClean: (...a) => cropClean(...a), readCanvas: c => readCanvas(c) }, backupBlob, restoreFrom, fmt: (k, d) => FORMATS[k].make(d), cardSheet: (n, c) => cardSheet(n, c), sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
+  ensureCards, go, view: () => view, _scan: { cropClean: (...a) => cropClean(...a), readCanvas: c => readCanvas(c), readSetNumber: (f, c) => readSetNumber(f, c) }, matchText: (t, n) => matchText(t, n), backupBlob, restoreFrom, fmt: (k, d) => FORMATS[k].make(d), cardSheet: (n, c) => cardSheet(n, c), sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }
 </script>
