@@ -312,6 +312,7 @@ section.view.on{display:block}
       <button class="sm grow" id="dLands">Add lands</button>
       <button class="sm grow pri" id="dExport">Export</button>
     </div>
+    <button class="sm" id="dToColl" style="width:100%;margin-top:8px">Add this deck to my collection</button>
   </div>
   <div class="card" id="dChk">
     <div class="row"><h2 class="grow" style="margin:0">Checklist</h2><span class="small dim" id="dChkTxt"></span></div>
@@ -1644,6 +1645,38 @@ $('dTokens').onclick = e => {
   sheet(`${T.img ? `<img class="bigCard" src="${esc(T.img)}" alt="${esc(T.name)}">` : ''}<h2>${esc(T.name)}</h2><p class="small dim">${esc(T.type)} ${esc(T.pt)}</p>`);
 };
 $('dExport').onclick = () => exportSheet(deckById(openDeckId));
+$('dToColl').onclick = () => deckToCollSheet(deckById(openDeckId));
+// a deck you scanned or built from real cards: put its cards in the collection (or a binder)
+function deckToCollSheet(d){
+  if (!d) return;
+  const st = { mode: 'all', basics: true, target: 'coll' };
+  const isBasic = n => /^(Plains|Island|Swamp|Mountain|Forest|Wastes|Snow-Covered (Plains|Island|Swamp|Mountain|Forest))$/.test(n);
+  const list = () => [...d.cmd.map(n => [n, 1]), ...Object.entries(d.cards)].reduce((m, [n, q]) => (m.set(n, (m.get(n) || 0) + q), m), new Map());
+  const plan = () => { const out = []; for (const [n, q] of list()){ if (!st.basics && isBasic(n)) continue; const own = S.coll[n] || 0; const add = st.mode === 'all' ? q : Math.max(0, q - own); if (add > 0) out.push([n, add]); } return out; };
+  const draw = () => {
+    const pl = plan(), total = pl.reduce((a, [, q]) => a + q, 0), deckN = [...list().values()].reduce((a, q) => a + q, 0), owned = [...list()].filter(([n, q]) => (S.coll[n] || 0) >= q).length;
+    sheet(`<h2>Add “${esc(d.name)}” to your collection</h2>
+      <p class="small dim" style="margin-top:0">${deckN} cards in the deck · you already own enough of ${owned} of ${list().size} different cards.</p>
+      <div class="chips"><button class="chip ${st.mode === 'all' ? 'on' : ''}" data-m="all">Add every card</button><button class="chip ${st.mode === 'missing' ? 'on' : ''}" data-m="missing">Only what I'm missing</button></div>
+      <p class="small dim" style="margin:6px 0">${st.mode === 'all' ? 'Use this when the deck is real cards you have (like a deck you just scanned) — each card is added on top of what you own.' : 'Adds just enough so you own every card in the deck.'}</p>
+      <label class="toggle"><input type="checkbox" id="dcBasics" ${st.basics ? 'checked' : ''}> Include basic lands</label>
+      <select id="dcTarget" style="margin:8px 0"><option value="coll">Into: my collection</option>${S.binders.map(b => `<option value="bnd:${esc(b.id)}" ${st.target === 'bnd:' + b.id ? 'selected' : ''}>Into binder: ${esc(b.name)}</option>`).join('')}</select>
+      <button class="pri" id="dcGo" style="width:100%" ${total ? '' : 'disabled'}>${total ? `Add ${total} card${total > 1 ? 's' : ''}` : 'Nothing to add'}</button>`);
+    $('sheetBody').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { st.mode = b.dataset.m; draw(); });
+    $('dcBasics').onchange = e => { st.basics = e.target.checked; draw(); };
+    $('dcTarget').onchange = e => { st.target = e.target.value; };
+    $('dcGo').onclick = () => {
+      const snap = JSON.stringify({ coll: S.coll, vers: S.vers, binders: S.binders });
+      const pl = plan(); for (const [n, q] of pl) addTo(st.target, n, q, null);
+      save(); render();
+      const total = pl.reduce((a, [, q]) => a + q, 0);
+      sheet(`<h2>Added ${total} card${total > 1 ? 's' : ''}</h2><p class="small dim">${pl.length} different cards went into ${st.target === 'coll' ? 'your collection' : 'the binder'}. Versions aren't set — tap a card in the collection to pick its printing.</p><div class="row"><button class="ghost grow" id="dcUndo">Undo</button><button class="pri grow" id="dcOk">Done</button></div>`);
+      $('dcOk').onclick = closeSheet;
+      $('dcUndo').onclick = () => { const o = JSON.parse(snap); S.coll = o.coll; S.vers = o.vers; S.binders = o.binders; save(); render(); closeSheet(); toast('Undone'); };
+    };
+  };
+  ensureCards([...list().keys()]).then(draw, draw);
+}
 $('dMenu').onclick = () => deckMenu(deckById(openDeckId));
 
 /* =====================================================================
