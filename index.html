@@ -450,6 +450,18 @@ section.view.on{display:block}
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
+// ---- freeze finder: remembers the last things the app did, so a lock-up can be traced after reopening ----
+const TR = (() => { let buf = []; try { buf = JSON.parse(localStorage.getItem('ds_trace') || '[]'); } catch {}
+  const prev = buf.slice(); buf = [];
+  const put = m => { buf.push(`${(performance.now() / 1000).toFixed(1)}s ${m}`); if (buf.length > 40) buf.shift(); try { localStorage.setItem('ds_trace', JSON.stringify(buf)); } catch {} };
+  return { prev, put };
+})();
+let trBeat = 0; setInterval(() => { trBeat++; if (trBeat % 4 === 0) TR.put('· alive'); }, 500);
+document.addEventListener('visibilitychange', () => TR.put(document.hidden ? 'app hidden' : 'app shown'));
+document.addEventListener('touchstart', e => { const t = e.target; TR.put(`touch ${t.tagName.toLowerCase()}${t.id ? '#' + t.id : ''}${t.className && typeof t.className === 'string' ? '.' + t.className.split(' ').slice(0, 2).join('.') : ''}`); }, { capture:true, passive:true });
+document.addEventListener('click', e => { const t = e.target; TR.put(`click ${t.tagName.toLowerCase()}${t.id ? '#' + t.id : ''}`); }, true);
+addEventListener('error', e => TR.put('ERROR ' + String(e.message).slice(0, 100)));
+
 {
 /* =====================================================================
    DeckScans — scan MTG cards, track a collection, build Commander decks.
@@ -470,9 +482,12 @@ const store = {
 let S = store.get('ds_state', null) || { coll:{}, vers:{}, decks:[], target:'coll', autoAdd:false, beep:true, v:2 };
 function applyTheme(){ document.body.classList.toggle('pipboy', (S.theme || 'pip') === 'pip'); document.body.classList.toggle('pipArt', (S.theme || 'pip') === 'pip' && !!S.pipArt); document.querySelector('meta[name="theme-color"]')?.setAttribute('content', (S.theme || 'pip') === 'pip' ? '#010a04' : '#14121f'); }
 applyTheme();
+setTimeout(() => { const p = TR.prev, ts = p.map(l => parseFloat(l)); let gap = 0; for (let i = 1; i < ts.length; i++) if (!/app (shown|hidden)/.test(p[i]) && !/app hidden/.test(p[i - 1])) gap = Math.max(gap, ts[i] - ts[i - 1]);
+  if (p.length && p.some(l => /touch|click/.test(l)) && (gap > 3 || !/app hidden/.test(p[p.length - 1] || ''))){
+  sheet(`<h2>Last time the app stopped</h2><p class="small dim">Screenshot this and send it to me — it shows the last things the app did before it locked.</p><pre style="white-space:pre-wrap;font-size:11px;line-height:1.35;user-select:text;-webkit-user-select:text">${esc(p.slice(-30).join('\n'))}</pre><button class="pri" style="width:100%" onclick="closeSheet()">Close</button>`); } }, 1500);
 S.coll ||= {}; S.decks ||= []; S.vers ||= {}; S.binders ||= []; S.collView ||= 'all';
 if (S.v !== 2){ S.autoAdd = false; S.v = 2; }   // confirm screen is the default now
-const save = () => store.set('ds_state', S);
+const save = () => { TR.put('save'); const r = store.set('ds_state', S); TR.put(r ? 'saved' : 'SAVE FAILED'); return r; };
 window.addEventListener('error', e => { try { toast('Error: ' + String(e.message || e.error).slice(0, 120)); } catch {} });
 window.addEventListener('unhandledrejection', e => { try { toast('Error: ' + String(e.reason?.message || e.reason).slice(0, 120)); } catch {} });
 // ---------- Backups: everything (cards, versions, binders, decks, settings) in one file ----------
@@ -706,6 +721,7 @@ const thumb = c => c.art ? `<img src="${esc(c.art)}" alt="" loading="lazy">` : `
    ===================================================================== */
 let view = 'scan', openDeckId = null;
 function go(v){
+  TR.put('go ' + v);
   view = v; if (v !== 'coll' && typeof selOn !== 'undefined' && selOn){ selOn = false; SEL.clear(); selDraw(); }
   document.querySelectorAll('section.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'deck' && b.dataset.v === 'decks')));
@@ -746,7 +762,7 @@ let prSaveT = 0;
 function savePR(){ clearTimeout(prSaveT); prSaveT = setTimeout(savePRNow, 2000); }
 document.addEventListener('visibilitychange', () => { if (document.hidden && prSaveT){ clearTimeout(prSaveT); savePRNow(); } });
 function savePRNow(){
-  prSaveT = 0;
+  prSaveT = 0; TR.put('savePR');
   try { localStorage.setItem('ds_prints', JSON.stringify(PR)); localStorage.setItem('ds_prints_t', JSON.stringify(PRT)); }
   catch {   // too big: keep only cards you actually have
     const keep = new Set([...Object.keys(S.coll), ...S.decks.flatMap(d => [...d.cmd, ...(d.companion ? [d.companion] : []), ...Object.keys(d.cards)])]);
@@ -772,6 +788,7 @@ function prStale(name, want){
   return !PRT[name] || Date.now() - PRT[name] > 21 * 864e5;               // older than 3 weeks
 }
 function printings(name, want = false){
+  TR.put('printings ' + name);
   if (prStale(name, want)) delete PR[name];
   if (PR[name]) return Promise.resolve(PR[name]);
   return prLoading[name] ||= (async () => {
@@ -1665,7 +1682,8 @@ function renderDeck(){
   drawDeck();
 }
 function drawDeck(){
-  try { drawDeck0(); }
+  TR.put('drawDeck start');
+  try { drawDeck0(); TR.put('drawDeck done'); }
   catch (e){
     console.error(e);
     const d = deckById(openDeckId);
