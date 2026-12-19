@@ -16,6 +16,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
+.crow.illegal{background:rgba(255,77,77,.13);box-shadow:inset 3px 0 0 #ff4d4d}
+.crow.illegal b{color:#ff8a8a}
+.illegalTag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;background:#ff4d4d;color:#fff;font:700 10px Inter,system-ui;vertical-align:middle}
 /* ===== Theme ===== */
 :root{
   --bg:#14121f; --panel:#1e1b2e; --panel2:#2a2640; --line:#3a3556;
@@ -483,6 +486,8 @@ async function loadNames(){
 }
 
 /* ---------- Card details from Scryfall (cached) ---------- */
+// not usable in Commander: banned, Alchemy/Arena-only, illegal Un-cards (Scryfall's commander legality)
+const isIllegal = c => !!c && !!c.legal && c.legal !== 'legal' && c.legal !== 'restricted';
 function trim(c){
   const face = c.card_faces?.[0] || {};
   const img = c.image_uris || face.image_uris || {};
@@ -576,7 +581,7 @@ let PR = store.get('ds_prints', {});          // name -> [printing]
 function savePR(){
   try { localStorage.setItem('ds_prints', JSON.stringify(PR)); }
   catch {   // too big: keep only cards you actually have
-    const keep = new Set([...Object.keys(S.coll), ...S.decks.flatMap(d => [...d.cmd, ...Object.keys(d.cards)])]);
+    const keep = new Set([...Object.keys(S.coll), ...S.decks.flatMap(d => [...d.cmd, ...(d.companion ? [d.companion] : []), ...Object.keys(d.cards)])]);
     for (const k of Object.keys(PR)) if (!keep.has(k)) delete PR[k];
     try { localStorage.setItem('ds_prints', JSON.stringify(PR)); } catch {}
   }
@@ -1178,9 +1183,9 @@ function drawColl(){
     : sort === 'type' ? typeOf(a.c.type).localeCompare(typeOf(b.c.type)) || a.n.localeCompare(b.n)
     : a.n.localeCompare(b.n));
   $('collList').innerHTML = rows.length ? rows.map(r => `
-    <div class="crow" data-n="${esc(r.n)}">
+    <div class="crow ${isIllegal(r.c) ? 'illegal' : ''}" data-n="${esc(r.n)}">
       ${thumb(r.c)}
-      <div class="t" data-act="open"><b>${esc(r.n)}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span>${b ? '' : verTags(r.n, r.q)}</div>
+      <div class="t" data-act="open"><b>${esc(r.n)}${isIllegal(r.c) ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}</b><span>${pips(r.c.ci)} ${esc(costText(r.c.cost))} · ${esc(r.c.type || '…')}</span>${b ? '' : verTags(r.n, r.q)}</div>
       <div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>
     </div>`).join('') : `<p class="dim">${Object.keys(src).length ? 'No cards match that filter.' : b ? 'This binder is empty. Add cards by name above, scan into it, or open a card and put it in this binder.' : 'Your collection is empty. Scan some cards or add them by name above.'}</p>`;
 }
@@ -1237,6 +1242,38 @@ $('newDeck').onclick = () => promptSheet('New deck', 'Deck name', '', name => {
 });
 $('deckBack').onclick = () => go('decks');
 
+/* ---------- companions: the deckbuilding condition, checked over the commander(s) + the 99 ---------- */
+const isCompanion = c => /(^|\n)Companion —/.test(c?.text || '');
+const nonland = c => !/\bLand\b/.test(c.type) || /\bCreature\b/.test(c.type);
+const permanentCard = c => /\b(Artifact|Creature|Enchantment|Land|Planeswalker|Battle)\b/.test(c.type);
+const ACTIVATED_KW = /(^|\n)(Equip|Cycling|\w+cycling|Crew|Fortify|Reconfigure|Level up|Outlast|Scavenge|Unearth|Ninjutsu|Transmute|Channel|Embalm|Eternalize|Boast|Adapt|Monstrosity|Station|Saddle|Exhaust)\b/;
+const hasActivated = c => /\bBasic\b/.test(c.type) || ACTIVATED_KW.test(c.text) || c.text.split('\n').some(l => { const i = l.indexOf(':'), q = l.indexOf('"'); return i > 0 && (q < 0 || i < q) && !/^(Companion|Chapter|•)/.test(l) && /[{}]|^[A-Z][^.]*,? /.test(l.slice(0, i)); });
+const COMPANIONS = {
+  'Gyruda, Doom of Depths': ['Every card has an even mana value.', c => c.cmc % 2 === 0],
+  'Obosh, the Preypiercer': ['Every nonland card has an odd mana value.', c => !nonland(c) || c.cmc % 2 === 1],
+  'Keruga, the Macrosage': ['Every nonland card has mana value 3 or more.', c => !nonland(c) || c.cmc >= 3],
+  'Lurrus of the Dream-Den': ['Every permanent card has mana value 2 or less.', c => !permanentCard(c) || c.cmc <= 2],
+  'Jegantha, the Wellspring': ['No card repeats a mana symbol in its cost.', c => { const m = (c.cost || '').split('//').map(x => x.match(/\{[^}]+\}/g) || []); return m.every(l => new Set(l).size === l.length); }],
+  'Kaheera, the Orphanguard': ['Every creature card is a Cat, Elemental, Nightmare, Dinosaur or Beast.', c => !/\bCreature\b/.test(c.type) || /\b(Cat|Elemental|Nightmare|Dinosaur|Beast)\b/.test(c.type)],
+  'Zirda, the Dawnwaker': ['Every permanent card has an activated ability.', c => !permanentCard(c) || hasActivated(c)],
+  'Lutri, the Spellchaser': ['Every nonland card has a different name.', () => true],
+};
+const CARD_TYPES = ['Artifact','Creature','Enchantment','Instant','Land','Planeswalker','Sorcery','Battle','Kindred','Tribal'];
+function companionIssues(d){
+  const n = d.companion; if (!n) return [];
+  const c = info(n), out = [];
+  if (c.type && !isCompanion(c)) return [['e', `${n} isn't a companion.`]];
+  if (c.legal === 'banned') out.push(['e', `${n} is banned in Commander.`]);
+  const ci = new Set(d.cmd.flatMap(x => info(x).ci));
+  if (d.cmd.length && c.ci.some(x => !ci.has(x))) out.push(['e', `Companion ${n} is outside your commander's colors.`]);
+  const deck = [...d.cmd, ...Object.keys(d.cards)].map(info).filter(x => x.type);
+  if (/^Yorion/.test(n)) { out.push(['e', `${n} needs a deck 20 cards over the minimum — impossible in Commander (exactly 100).`]); return out; }
+  if (/^Umori/.test(n)){ const sets = deck.filter(nonland).map(x => new Set(CARD_TYPES.filter(t => new RegExp('\\b' + t + '\\b').test(x.type)))); const shared = CARD_TYPES.filter(t => sets.every(st => st.has(t))); if (!shared.length) out.push(['e', `Companion ${n}: every nonland card must share a card type.`]); return out; }
+  const rule = COMPANIONS[n];
+  if (rule){ const bad = deck.filter(x => !rule[1](x)).map(x => x.name); if (bad.length) out.push(['e', `Companion ${n}: ${rule[0]} Breaking it: ${bad.slice(0, 6).join(', ')}${bad.length > 6 ? ` +${bad.length - 6} more` : ''}.`]); }
+  return out;
+}
+
 /* ---------- Commander rules check ---------- */
 function checkDeck(d){
   const out = [], cmds = d.cmd.map(info);
@@ -1255,12 +1292,13 @@ function checkDeck(d){
     else if (c.legal === 'not_legal') out.push(['e', `${n} isn't legal in Commander.`]);
   }
   cmds.forEach(c => { if (c.legal === 'banned') out.push(['e', `${c.name} is banned as a commander.`]); });
+  out.push(...companionIssues(d));
   return { issues: out, count, ci };
 }
 
 function renderDeck(){
   const d = deckById(openDeckId); if (!d){ go('decks'); return; }
-  ensureCards([...d.cmd, ...Object.keys(d.cards)]).then(() => { if (view === 'deck') drawDeck(); });
+  ensureCards([...d.cmd, ...(d.companion ? [d.companion] : []), ...Object.keys(d.cards)]).then(() => { if (view === 'deck') drawDeck(); });
   drawDeck();
 }
 function drawDeck(){
@@ -1275,6 +1313,7 @@ function drawDeck(){
   const { issues, count } = checkDeck(d);
   // commander slots
   const slots = d.cmd.map(n => { const c = info(n); return `<div class="cmdCard ${d.got[n] ? 'pulled' : ''}" data-n="${esc(n)}">${c.img ? `<img src="${esc(c.img)}" alt="${esc(n)}">` : `<div class="ph">${esc(n)}</div>`}<small>${esc(n)}</small></div>`; });
+  if (d.companion){ const c = info(d.companion); slots.push(`<div class="cmdCard" data-comp="1" data-n="${esc(d.companion)}">${c.img ? `<img src="${esc(c.img)}" alt="${esc(d.companion)}">` : `<div class="ph">${esc(d.companion)}</div>`}<small>Companion</small></div>`); }
   if (d.cmd.length < 2) slots.push(`<div class="cmdCard" data-act="pickCmd"><div class="ph">${d.cmd.length ? '+ Partner / Background' : '+ Choose commander'}</div></div>`);
   $('dCmd').innerHTML = slots.join('');
   $('dCount').textContent = count; $('dCount').classList.toggle('ok', count === 100);
@@ -1300,8 +1339,9 @@ function drawDeck(){
       if (hide && g >= r.q) return '';
       const ctl = chk ? `<button class="chk ${g >= r.q ? 'done' : g ? 'part' : ''}" data-act="got" aria-label="Mark pulled">${r.q > 1 ? `${g}/${r.q}` : g ? '✓' : '○'}</button>`
         : `<div class="qty"><button data-act="dec" aria-label="Remove one">−</button><output>${r.q}</output><button data-act="inc" aria-label="Add one">+</button></div>`;
-      return `<div class="crow ${bad.has(r.n) ? 'bad' : ''} ${chk && g >= r.q ? 'pulled' : ''}" data-n="${esc(r.n)}">${thumb(r.c)}
-        <div class="t" data-act="open"><b>${esc(r.n)}<span class="own ${have >= r.q ? 'y' : 'n'}">${have >= r.q ? 'owned' : 'need'}</span>${d.ver?.[r.n] ? vtag(d.ver[r.n]) : ''}</b><span>${esc(costText(r.c.cost))} ${esc(r.c.type)}</span></div>
+      const ill = isIllegal(r.c);
+      return `<div class="crow ${bad.has(r.n) ? 'bad' : ''} ${ill ? 'illegal' : ''} ${chk && g >= r.q ? 'pulled' : ''}" data-n="${esc(r.n)}">${thumb(r.c)}
+        <div class="t" data-act="open"><b>${esc(r.n)}${ill ? `<span class="illegalTag">${r.c.legal === 'banned' ? 'BANNED' : 'NOT LEGAL'}</span>` : ''}<span class="own ${have >= r.q ? 'y' : 'n'}">${have >= r.q ? 'owned' : 'need'}</span>${d.ver?.[r.n] ? vtag(d.ver[r.n]) : ''}</b><span>${esc(costText(r.c.cost))} ${esc(r.c.type)}</span></div>
         ${ctl}</div>`;
     }).join('') + '</div>';
   }).join('') : '<p class="dim">No cards yet. Add them by name, scan them in, or import a list from More.</p>';
@@ -1311,7 +1351,7 @@ $('dCmd').onclick = e => {
   if (c.dataset.act === 'pickCmd') return pickCommander();
   const d = deckById(openDeckId);
   if (d.chkOn){ d.got ||= {}; d.got[c.dataset.n] = d.got[c.dataset.n] ? 0 : 1; save(); drawDeck(); return; }
-  cardSheet(c.dataset.n, openDeckId, true);
+  cardSheet(c.dataset.n, openDeckId, c.dataset.comp ? 'comp' : true);
 };
 $('dCards').onclick = e => {
   const row = e.target.closest('.crow'), act = e.target.closest('[data-act]')?.dataset.act; if (!row || !act) return;
@@ -1506,8 +1546,8 @@ function cardSheet(name, ctx, isCmd = false){
     ${d ? `<h3 style="font:600 13px Inter;color:var(--dim);margin:14px 0 6px">In this deck</h3>
       <div class="row" style="margin-bottom:8px"><span class="grow">${dv ? vtag(dv) : '<span class="dim small">Version not set</span>'}</span><button class="sm" id="sDeckVer">${dv ? 'Change version' : 'Pick version'}</button></div>
       <div class="row" style="margin-bottom:8px">
-      ${isCmd ? '<button class="grow sm danger" id="sUnCmd">Remove as commander</button>'
-        : `<button class="grow sm" id="sSwap">Swap for another card</button>${c.canCmd ? '<button class="grow sm" id="sMkCmd">Make commander</button>' : ''}<button class="grow sm danger" id="sDeckDel">Remove</button>`}
+      ${isCmd === 'comp' ? '<button class="grow sm danger" id="sUnComp">Remove as companion</button>' : isCmd ? '<button class="grow sm danger" id="sUnCmd">Remove as commander</button>'
+        : `<button class="grow sm" id="sSwap">Swap for another card</button>${c.canCmd ? '<button class="grow sm" id="sMkCmd">Make commander</button>' : ''}${isCompanion(c) ? '<button class="grow sm" id="sMkComp">Make companion</button>' : ''}<button class="grow sm danger" id="sDeckDel">Remove</button>`}
       </div>` : ''}
     <h3 style="font:600 13px Inter;color:var(--dim);margin:14px 0 2px">In your collection: <b style="color:var(--ink)">${have}</b></h3>
     <div id="sVers">${Object.entries(vs).map(([k, q]) => { const pp = findPrint(name, vparse(k)); return `<div class="vrow" data-k="${esc(k)}">${pp?.sm ? `<img src="${esc(pp.sm)}" alt="" style="width:40px;border-radius:4px" loading="lazy">` : ''}<span class="grow">${vtag(vparse(k))}${pp ? `<br><span class="small dim">${esc(pp.sn)}</span>` : ''}</span>
@@ -1540,6 +1580,9 @@ function cardSheet(name, ctx, isCmd = false){
   on('sSwap', () => swapSheet(d, name));
   on('sMkCmd', () => { if (d.cmd.length >= 2) return toast('Already has two commanders'); delete d.cards[name]; d.cmd.push(name); save(); closeSheet(); render(); });
   on('sUnCmd', () => { d.cmd = d.cmd.filter(x => x !== name); save(); closeSheet(); render(); });
+  // a companion sits outside the 100
+  on('sMkComp', () => { delete d.cards[name]; d.companion = name; save(); closeSheet(); render(); toast('Companion set — it starts outside the game'); });
+  on('sUnComp', () => { d.companion = null; save(); closeSheet(); render(); });
   on('sDeckDel', () => { delete d.cards[name]; if (d.ver) delete d.ver[name]; save(); closeSheet(); render(); });
   on('sToDeckGo', () => { addTo($('sToDeck').value, name, 1); toast(`Added to ${targetName($('sToDeck').value)}`); });
   if (!c.type) ensureCards([name]).then(() => { if ($('sheet').classList.contains('on')) again(); });
@@ -1757,7 +1800,7 @@ async function boot(){
   }
 }
 $('bootRetry').onclick = boot;
-window.DS = { readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
+window.DS = { isIllegal, companionIssues, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
   ensureCards, go, view: () => view, sheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }

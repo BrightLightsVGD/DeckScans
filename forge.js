@@ -51,7 +51,7 @@ async function load(names, base = 'forge/'){
   await Promise.all(Object.keys(need).map(async s => {
     if (!shardCache[s]) shardCache[s] = fetch(`${base}cards/${s}.json`).then(r => r.ok ? r.json() : {}).catch(() => ({}));
     const data = await shardCache[s];
-    for (const k of need[s]) scriptCache[k] = data[k] ? parse(data[k]) : null;
+    for (const k of need[s]) scriptCache[k] = data[k] ? Object.assign(parse(data[k]), { raw: data[k] }) : null;
   }));
   if (!TOKENS) TOKENS = fetch(`${base}tokens.json`).then(r => r.json()).catch(() => ({}));
   await TOKENS;
@@ -893,7 +893,7 @@ function runtime(E){
   /* ---------- the effects ---------- */
   const targetsOr = (p, ctx, dflt) => ctx.tgts?.length ? ctx.tgts : defined(p.Defined || dflt, ctx);
   const API = {
-    async Draw(p, ctx){ const who = targetsOr(p, ctx, 'You').filter(isPlayer); const n = amount(p.NumCards ?? 1, ctx); for (const q of who){ E.draw(q, n); E.log(`${q.name} draws ${n}`, q.i); } },
+    async Draw(p, ctx){ const who = targetsOr(p, ctx, 'You').filter(isPlayer); const n = amount(p.NumCards ?? 1, ctx); for (const q of who){ await (E.drawAsk || E.draw)(q, n); E.log(`${q.name} draws ${n}`, q.i); } },
     async Discard(p, ctx){
       const who = targetsOr(p, ctx, 'You').filter(isPlayer), n = p.Mode === 'Hand' ? 99 : amount(p.NumCards ?? 1, ctx);
       for (const q of who){
@@ -1142,7 +1142,7 @@ function runtime(E){
       }
       E.event('explore', { card: s, player: q });
     },
-    async Connive(p, ctx){ E.draw(ctx.p, 1); const c = E.ai(ctx.p) ? ctx.p.hand.slice().sort((a, b) => E.discardValue(ctx.p, a) - E.discardValue(ctx.p, b))[0] : await E.askCard(ctx.p, ctx.p.hand, 'Connive: discard a card', false); if (c){ ctx.p.hand.splice(ctx.p.hand.indexOf(c), 1); ctx.p.gy.push(c); if (!E.def(c.name).land && ctx.srcPerm) E.addCounter(ctx.srcPerm, 'P1P1', 1); } },
+    async Connive(p, ctx){ await (E.drawAsk || E.draw)(ctx.p, 1); const c = E.ai(ctx.p) ? ctx.p.hand.slice().sort((a, b) => E.discardValue(ctx.p, a) - E.discardValue(ctx.p, b))[0] : await E.askCard(ctx.p, ctx.p.hand, 'Connive: discard a card', false); if (c){ ctx.p.hand.splice(ctx.p.hand.indexOf(c), 1); ctx.p.gy.push(c); if (!E.def(c.name).land && ctx.srcPerm) E.addCounter(ctx.srcPerm, 'P1P1', 1); } },
     async Amass(p, ctx){ let army = ctx.p.bf.find(o => (E.def(o.name).sub || []).includes('Army')); if (!army) [army] = await makeTokens('b_0_0_army', 1, ctx.p, ctx); if (army) E.addCounter(army, 'P1P1', amount(p.Num ?? 1, ctx)); },
     async BecomeMonarch(p, ctx){ const q = defined(p.Defined || 'You', ctx).filter(isPlayer)[0] || ctx.p; E.G().monarch = q.i; E.log(`👑 ${q.name} becomes the monarch`, q.i); },
     async Charm(p, ctx){
@@ -1459,8 +1459,13 @@ function runtime(E){
     async ExchangeControlVariant(p, ctx){ const t = (ctx.tgts || []).filter(isPerm); if (t.length < 2) return; const [a, b] = t, ca = a.ctrl; E.giveControl?.(a, b.ctrl); E.giveControl?.(b, ca); },
     async RestartGame(p, ctx){ await E.restartGame?.(ctx.p, p, ctx.src); },
     async ChooseSector(p, ctx){ const v = E.ai(ctx.p) ? 'Alpha' : ['Alpha', 'Beta', 'Gamma'][await E.askOption(ctx.p, 'Choose a sector', ['Alpha', 'Beta', 'Gamma'])]; ctx.chosen = Object.assign({}, ctx.chosen, { sector: v }); },
-    async ExchangeTextBox(p, ctx){ E.log(`${E.def(ctx.src.name).name}: text boxes exchanged (cosmetic here)`, ctx.p.i); },
-    async ChangeText(p, ctx){ E.log(`${E.def(ctx.src.name).name}: text changed (the word swap isn't modeled)`, ctx.p.i); },
+    async ExchangeTextBox(p, ctx){ const list = targetsOr(p, ctx, 'Self').filter(o => !isPlayer(o)); if (list.length >= 2 && E.exchangeText) E.exchangeText(list[0], list[1], ctx.p); },
+    async ChangeText(p, ctx){
+      const list = targetsOr(p, ctx, 'Self').filter(o => !isPlayer(o)); if (!E.changeText) return;
+      const kind = p.ChangeColorWord ? 'color' : /BasicLandType/.test(p.ChangeTypeWord || '') ? 'land' : 'creature';
+      const to = (p.ChangeColorWord || p.ChangeTypeWord || '').split(' ')[1];
+      for (const o of list) await E.changeText(ctx.p, o, { kind, fixedTo: to && !/^Choose/.test(to) ? to : null, forbidden: (p.ForbiddenNewTypes || '').split(',').filter(Boolean), permanent: /Permanent|AsLongAsInPlay/.test(p.Duration || '') });
+    },
     async BidLife(p, ctx){ const t = (ctx.tgts || []).find(isPerm); if (!t) return; const bidders = E.G().players.filter(q => !q.lost); let bid = 1, top = ctx.p; for (const q of bidders) if (q !== top && q.life - 10 > bid && E.ai(q)){ bid += 1; top = q; } loseLife(top, bid); E.giveControl?.(t, top.i); E.log(`${top.name} wins the bid (${bid} life)`, top.i); },
     async Subgame(p, ctx){ E.log('Subgame (Shahrazad) is played out as a coin flip here', ctx.p.i); for (const q of E.G().players.filter(x => !x.lost)) if (!(await E.flipCoin(q, 'Shahrazad subgame: flip to win the subgame'))) loseLife(q, Math.ceil(q.life / 2)); },
     async Assimilate(p, ctx){ const list = defined(p.Defined || 'ChosenCard', ctx).filter(o => !isPlayer(o)); for (const c of list) E.log(`${ctx.p.name} assimilates ${E.def(c.name).name}`, ctx.p.i); },
