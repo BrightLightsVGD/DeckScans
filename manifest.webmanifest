@@ -7,5 +7,5 @@
   "display": "standalone",
   "background_color": "#081208",
   "theme_color": "#081208",
-  "icons": [{ "src": "icon.png?v=mana1", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+  "icons": [{ "src": "icon.png?v=mana2", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
 }
