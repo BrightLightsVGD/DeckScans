@@ -3679,7 +3679,7 @@ async function checkDecks(){
   $('pStop').onchange = e => { DS.S().stopMode = e.target.value; DS.save?.(); };
   $('pStart').onclick = async () => {
     $('pStart').disabled = true; $('pStart').textContent = 'Loading your card versions…';
-    try { await DS.loadVersionArt(decks.flatMap(d => [...d.cmds, ...d.list.map(x => x[1])])); } catch {}
+    // version pictures come from set + number already (DS.info), no preloading needed
     for (const k of Object.keys(DEF)) delete DEF[k];
     startGame(decks, $('pAuto').checked);
   };

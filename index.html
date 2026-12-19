@@ -680,7 +680,8 @@ const info = n => {
 };
 // load the printing lists for owned versions in the background, a few at a time
 const VERQ = new Set(), VERTRIED = new Set(); let verBusy = false, verRender = 0;
-function queueVerLoad(n){ if (VERQ.has(n) || VERTRIED.has(n)) return; VERTRIED.add(n); VERQ.add(n); if (!verBusy) setTimeout(runVerQ, 50); }
+function queueVerLoad(n){ return;   // no background loading: pictures come straight from set + number
+  if (VERQ.has(n) || VERTRIED.has(n)) return; VERTRIED.add(n); VERQ.add(n); if (!verBusy) setTimeout(runVerQ, 50); }
 async function runVerQ(){
   verBusy = true;
   for (const n of VERQ){ VERQ.delete(n); try { await printings(n, true); } catch {} await new Promise(r => setTimeout(r, 120)); }
