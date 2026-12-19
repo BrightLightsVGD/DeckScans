@@ -18,6 +18,7 @@
 <style>
 html,body{touch-action:manipulation}
 img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#cfOwn .ownNote{margin:10px 0 0;padding:8px 10px;border-radius:10px;background:rgba(255,207,90,.12);border:1px solid rgba(255,207,90,.4);font-size:14px}
 #bigCard{position:fixed;inset:0;z-index:60;background:rgba(5,4,10,.88);display:flex;align-items:center;justify-content:center;padding:16px}
 #bigCard img{max-width:94%;max-height:90%;border-radius:4.5%;box-shadow:0 10px 40px #000}
 .aiPart{display:flex;gap:8px;align-items:center;margin:6px 0}
@@ -404,6 +405,7 @@ section.view.on{display:block}
   </div>
   <div class="chips" id="cfFin" style="margin-top:10px"></div>
   <div id="cfAlts"></div>
+  <div id="cfOwn" class="hide"></div>
   <div class="row" style="margin-top:12px">
     <div class="qty big"><button id="cfMinus" aria-label="Fewer">−</button><output id="cfQty">1</output><button id="cfPlus" aria-label="More">+</button></div>
     <button class="ghost" id="cfSkip">Skip</button>
@@ -689,8 +691,12 @@ function addTo(target, name, n = 1, ver = null){
     if (d.cmd.includes(name) && n < 0){ d.cmd = d.cmd.filter(x => x !== name); delete d.ver[name]; }
     else {
       d.cards[name] = (d.cards[name] || 0) + n;
-      if (d.cards[name] <= 0){ delete d.cards[name]; delete d.ver[name]; }
-      else if (ver && n > 0) d.ver[name] = ver;
+      if (d.cards[name] <= 0){ delete d.cards[name]; delete d.ver[name]; if (d.vc) delete d.vc[name]; }
+      else {
+        if (ver && n > 0){ d.ver[name] = ver; const vc = ((d.vc ||= {})[name] ||= {}); vc[vkey(ver)] = (vc[vkey(ver)] || 0) + n; }
+        // never more versioned copies than the deck holds
+        const vc = d.vc?.[name]; if (vc){ let over = sumV(vc) - d.cards[name]; for (const k of Object.keys(vc)){ if (over <= 0) break; const t = Math.min(over, vc[k]); vc[k] -= t; over -= t; if (!vc[k]) delete vc[k]; } }
+      }
     }
   }
   save(); ensureCards([name]).then(render); render();
@@ -1032,8 +1038,16 @@ async function openConfirm(name, { alts = [], snap = null, auto = false } = {}){
   { const h = HINT[name]; if (h){ const hit = CF.list.filter(p => h.prints.some(([st, cn]) => p.set === st && p.cn === cn)); if (hit.length){ CF.list = [...hit, ...CF.list.filter(p => !hit.includes(p))]; CF.chosen = true; det.msg = `${h.flavor} printing`; } } }
   CF.fin = CF.list[0]?.fin.includes('nonfoil') ? 'nonfoil' : (CF.list[0]?.fin[0] || 'nonfoil');
   // Auto-add only when the name AND the version are certain
-  if (auto && S.autoAdd && CF.chosen && CF.list[0]?.fin.includes('nonfoil')){ commitConfirm(true); return; }
+  if (auto && S.autoAdd && CF.chosen && CF.list[0]?.fin.includes('nonfoil') && !alreadyHave(name, CF.list[0])){ commitConfirm(true); return; }
   drawConfirm();
+}
+function alreadyHave(name, p){
+  const t = String(S.target);
+  if (t !== 'coll' && !t.startsWith('bnd:') && !t.startsWith('chk:')){ const d = deckById(t); const n = d ? (d.cards[name] || 0) + (d.cmd.includes(name) ? 1 : 0) : 0; return n ? `<p class="ownNote">This deck already has <b>${n}</b>. Add another?</p>` : ''; }
+  if (t.startsWith('chk:')) return '';
+  const n = S.coll[name] || 0; if (!n) return '';
+  const vk = p ? vkey({ set: p.set, cn: p.cn, fin: CF?.fin || 'nonfoil' }) : null, nv = vk ? (S.vers[name]?.[vk] || 0) : 0;
+  return `<p class="ownNote">You already own <b>${n}</b>${nv ? ` (${nv} of this version)` : ''}. Add another copy?</p>`;
 }
 function drawConfirm(){
   if (!CF) return;
@@ -1056,7 +1070,10 @@ function drawConfirm(){
   $('cfAlts').innerHTML = CF.alts.length ? `<span class="small dim" style="width:100%">Wrong card? Tap the right one:</span>` + CF.alts.map(a => `<button class="sm ghost" data-n="${esc(a)}">${esc(a)}</button>`).join('') : '';
   $('cfQty').textContent = CF.qty;
   $('cfAdd').disabled = !CF.det;
-  $('cfAdd').textContent = !CF.det ? 'Checking…' : `Add${CF.qty > 1 ? ' ' + CF.qty : ''} to ${targetName(S.target)}`;
+  // already have it? say so, and make adding another copy a clear choice
+  { const own = alreadyHave(CF.name, p), box = $('cfOwn');
+    box.classList.toggle('hide', !own); box.innerHTML = own || '';
+    $('cfAdd').textContent = !CF.det ? 'Checking…' : own ? `Add ${CF.qty > 1 ? CF.qty + ' more' : 'another copy'}${deckById(S.target) ? ' to the deck' : ''}` : `Add${CF.qty > 1 ? ' ' + CF.qty : ''} to ${targetName(S.target)}`; }
 }
 function closeConfirm(){
   $('confirm').classList.add('hide'); CF = null;
@@ -1667,10 +1684,17 @@ function deckToCollSheet(d){
     $('dcTarget').onchange = e => { st.target = e.target.value; };
     $('dcGo').onclick = () => {
       const snap = JSON.stringify({ coll: S.coll, vers: S.vers, binders: S.binders });
-      const pl = plan(); for (const [n, q] of pl) addTo(st.target, n, q, null);
+      const pl = plan(); let withVer = 0;
+      for (const [n, q] of pl){
+        // the versions this deck knows about (scanned cards), then any left over without one
+        const vc = Object.assign({}, d.vc?.[n] || (d.ver?.[n] ? { [vkey(d.ver[n])]: q } : {}));
+        let left = q;
+        for (const [k, c] of Object.entries(vc)){ if (left <= 0) break; const t = Math.min(left, c); addTo(st.target, n, t, vparse(k)); left -= t; withVer += t; }
+        if (left > 0) addTo(st.target, n, left, null);
+      }
       save(); render();
       const total = pl.reduce((a, [, q]) => a + q, 0);
-      sheet(`<h2>Added ${total} card${total > 1 ? 's' : ''}</h2><p class="small dim">${pl.length} different cards went into ${st.target === 'coll' ? 'your collection' : 'the binder'}. Versions aren't set — tap a card in the collection to pick its printing.</p><div class="row"><button class="ghost grow" id="dcUndo">Undo</button><button class="pri grow" id="dcOk">Done</button></div>`);
+      sheet(`<h2>Added ${total} card${total > 1 ? 's' : ''}</h2><p class="small dim">${pl.length} different cards went into ${st.target === 'coll' ? 'your collection' : 'the binder'}. ${withVer ? `${withVer} kept the version you scanned.` : ''} ${withVer < total ? `${total - withVer} have no version yet — tap a card in the collection to pick its printing.` : ''}</p><div class="row"><button class="ghost grow" id="dcUndo">Undo</button><button class="pri grow" id="dcOk">Done</button></div>`);
       $('dcOk').onclick = closeSheet;
       $('dcUndo').onclick = () => { const o = JSON.parse(snap); S.coll = o.coll; S.vers = o.vers; S.binders = o.binders; save(); render(); closeSheet(); toast('Undone'); };
     };
@@ -2099,7 +2123,7 @@ async function loadVersionArt(names){
   const need = [...new Set(names)].filter(n => S.vers[n] && Object.keys(S.vers[n]).length && !artFor(n));
   for (const n of need.slice(0, 120)) await printings(n);
 }
-window.DS = { isIllegal, companionIssues, artFor, loadVersionArt, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
+window.DS = { addTo, openConfirm, isIllegal, companionIssues, artFor, loadVersionArt, readPhoto, fuzzy, suggest, parseList, checkDeck, FORMATS, S: () => S, cropName, readCanvas, handleRead, info, CARDS: () => CARDS,
   ensureCards, go, view: () => view, sheet, lockSheet, closeSheet, toast, save, onView: null };   // used by play.js, and handy for testing
 boot();
 }
