@@ -4332,7 +4332,7 @@ function onPerm(m){
 // drag a card from your hand up onto the table and let go to play it
 function dragToPlay(b, me){
   let st = null;
-  b.addEventListener('touchstart', e => { const t = e.touches[0]; st = { x:t.clientX, y:t.clientY, on:false }; }, { passive:true });
+  b.addEventListener('touchstart', e => { if (document.body.classList.contains('rotPlay')) return; const t = e.touches[0]; st = { x:t.clientX, y:t.clientY, on:false }; }, { passive:true });
   b.addEventListener('touchmove', e => {
     if (!st) return; const t = e.touches[0], dx = t.clientX - st.x, dy = t.clientY - st.y;
     if (!st.on){ if (dy < -18 && Math.abs(dy) > Math.abs(dx)){ st.on = true; b._dragged = true; const r = b.getBoundingClientRect(); st.ox = st.x - r.left; st.oy = st.y - r.top; st.w = r.width;
