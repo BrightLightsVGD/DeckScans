@@ -4332,15 +4332,18 @@ function onPerm(m){
 // drag a card from your hand up onto the table and let go to play it
 function dragToPlay(b, me){
   let st = null;
-  b.addEventListener('touchstart', e => { if (document.body.classList.contains('rotPlay')) return; const t = e.touches[0]; st = { x:t.clientX, y:t.clientY, on:false }; }, { passive:true });
+  // the sideways table view turns the whole page 90°: convert finger positions into the turned page's directions
+  const L = t => document.body.classList.contains('rotPlay') ? { x: t.clientY, y: innerWidth - t.clientX } : { x: t.clientX, y: t.clientY };
+  const pageH = () => document.body.classList.contains('rotPlay') ? innerWidth : innerHeight;
+  b.addEventListener('touchstart', e => { const t = L(e.touches[0]); st = { x:t.x, y:t.y, on:false }; }, { passive:true });
   b.addEventListener('touchmove', e => {
-    if (!st) return; const t = e.touches[0], dx = t.clientX - st.x, dy = t.clientY - st.y;
-    if (!st.on){ if (dy < -18 && Math.abs(dy) > Math.abs(dx)){ st.on = true; b._dragged = true; const r = b.getBoundingClientRect(); st.ox = st.x - r.left; st.oy = st.y - r.top; st.w = r.width;
-        st.ghost = b.cloneNode(true); st.ghost.classList.add('dragging'); st.ghost.style.width = r.width + 'px'; document.body.appendChild(st.ghost);
+    if (!st) return; const t = L(e.touches[0]), dx = t.x - st.x, dy = t.y - st.y;
+    if (!st.on){ if (dy < -18 && Math.abs(dy) > Math.abs(dx)){ st.on = true; b._dragged = true; st.ox = b.offsetWidth / 2; st.oy = b.offsetHeight / 2;
+        st.ghost = b.cloneNode(true); st.ghost.classList.add('dragging'); st.ghost.style.width = b.offsetWidth + 'px'; document.body.appendChild(st.ghost);
         st.hint = document.createElement('div'); st.hint.id = 'dropHint'; st.hint.textContent = 'Drop here to play'; document.body.appendChild(st.hint); } else return; }
     e.preventDefault();
-    st.ghost.style.left = (t.clientX - st.ox) + 'px'; st.ghost.style.top = (t.clientY - st.oy) + 'px';
-    st.hot = t.clientY < innerHeight * .55; st.hint.classList.toggle('hot', st.hot);
+    st.ghost.style.left = (t.x - st.ox) + 'px'; st.ghost.style.top = (t.y - st.oy) + 'px';
+    st.hot = t.y < pageH() * .55; st.hint.classList.toggle('hot', st.hot);
   }, { passive:false });
   const end = async () => {
     if (!st) return; const s0 = st; st = null; if (!s0.on) return;
