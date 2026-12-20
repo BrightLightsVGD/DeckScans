@@ -776,8 +776,13 @@ function runtime(E){
     if (ctx.src?.striveMax != null) max = Math.min(max, ctx.src.striveMax);
     if (E.ai(ctx.p)){
       const score = o => {
-        if (isPlayer(o)) return bad ? (o === ctx.p ? -99 : (o === E.archenemy(ctx.p) ? 20 : 10) + (40 - o.life) / 4) : (o === ctx.p ? 20 : -5);
+        if (isPlayer(o)){
+          if (bad && o !== ctx.p && sa.api === 'DealDamage' && amount(p.NumDmg, ctx) >= o.life) return 9000;   // burn that finishes a player goes face
+          return bad ? (o === ctx.p ? -99 : (o === E.archenemy(ctx.p) ? 20 : 10) + (40 - o.life) / 4) : (o === ctx.p ? 20 : -5);
+        }
         const mine = ctrlOf(o) === ctx.p, v = E.threat(o);
+        if (bad && !mine && sa.api === 'Destroy' && E.has(o, 'indestructible')) return -99;   // won't die: don't waste it
+        if (bad && !mine && sa.api === 'ChangeZone' && /Hand|Library/.test(p.Destination || '') && E.def(o.name).token) return v + 15;   // bounced tokens are gone for good
         if (E.G().aiHint && o.uid === E.G().aiHint) return 5000;   // the bot is aiming this at a particular creature
         if (sa.api === 'DealDamage' && !isPlayer(o)){ const n = amount(p.NumDmg, ctx); const left = E.stats(o).t - (o.dmg || 0); if (left > n && !E.has(o, 'deathtouch')) return mine ? -99 : v - 20; }
         return bad ? (mine ? -50 - v : v + (ctrlOf(o) === E.archenemy(ctx.p) ? 3 : 0)) : (mine ? v + 10 : -50);

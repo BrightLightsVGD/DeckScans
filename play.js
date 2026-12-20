@@ -2965,7 +2965,10 @@ function botAttacks(p){
   for (const m of pool){
     const s = stats(m);
     const can = blockers.filter(b => canBlock(b, m));
-    const killers = can.filter(b => stats(b).p >= s.t - m.dmg || has(b, 'deathtouch'));
+    if (s.p <= 0 && !def(m.name).rules.mustAttack && !(def(m.name).rules.triggers || []).some(t => /attack/.test(t.on || ''))) continue;   // 0 power: nothing to gain
+    const fs = x => stats(x).kw.has('first strike') || stats(x).kw.has('double strike');
+    // a blocker only "kills" this attacker if it survives a first-strike hit and deals enough damage
+    const killers = can.filter(b => (stats(b).p >= s.t - m.dmg || has(b, 'deathtouch')) && !s.kw.has('indestructible') && !(fs(m) && !fs(b) && (s.p >= stats(b).t - (b.dmg || 0) || s.kw.has('deathtouch'))));
     const trades = killers.every(b => s.p >= stats(b).t || s.kw.has('deathtouch'));
     const ok = !can.length || !killers.length || s.kw.has('indestructible') || def(m.name).rules.mustAttack
       || (trades && (late || threat(m) <= 7)) || (late && spareBodies-- > 0) || (s.kw.has('trample') && s.p >= 5);
