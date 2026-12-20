@@ -2976,22 +2976,52 @@ function botAttacks(p){
 function botBlocks(q, attackers){
   const res = new Map();
   const free = q.bf.filter(m => isCreature(m) && !m.tapped && !has(m, 'cantblock') && !has(m, 'pacified'));
-  let incoming = attackers.reduce((a, m) => a + stats(m).p, 0);
-  const lethal = () => incoming >= q.life;
-  const cmdLethal = attackers.some(m => m.isCmd && (q.cmdDmg[m.owner + ':' + m.name] || 0) + stats(m).p >= 21);
-  const sorted = attackers.slice().sort((a, b) => stats(b).p - stats(a).p);
+  let incoming = attackers.reduce((a, m) => a + stats(m).p * (stats(m).kw.has('double strike') ? 2 : 1), 0);
+  // what the table could hit me with next turn (everyone else's creatures), to see danger coming
+  const nextSwing = G.players.filter(o => o !== q && !o.lost).reduce((t, o) => t + o.bf.filter(isCreature).reduce((x, m) => x + Math.max(0, stats(m).p), 0), 0);
+  const danger = () => incoming >= q.life || q.life - incoming <= Math.max(6, Math.ceil(nextSwing * .6));
+  const cmdLethal = a => a.isCmd && (q.cmdDmg[a.owner + ':' + a.name] || 0) + stats(a).p >= 21;
+  // fight one attacker vs one blocker: who dies? (first strike, double strike, deathtouch, indestructible)
+  const fight = (a, b) => {
+    const sa = stats(a), sb = stats(b), aFS = sa.kw.has('first strike') || sa.kw.has('double strike'), bFS = sb.kw.has('first strike') || sb.kw.has('double strike');
+    const aKills = sa.p > 0 && (sa.kw.has('deathtouch') || sa.p >= sb.t - (b.dmg || 0)) && !sb.kw.has('indestructible');
+    const bKills = sb.p > 0 && (sb.kw.has('deathtouch') || sb.p >= sa.t - (a.dmg || 0)) && !sa.kw.has('indestructible');
+    if (aFS && !bFS && aKills) return { aDies: false, bDies: true };
+    if (bFS && !aFS && bKills) return { aDies: true, bDies: false };
+    return { aDies: bKills, bDies: aKills };
+  };
+  const val = m => threat(m) + (def(m.name).token ? -3 : 0) + (m.isCmd ? 6 : 0);
+  const sorted = attackers.slice().sort((a, b) => val(b) - val(a) || stats(b).p - stats(a).p);
+  const take = (a, list) => { list.forEach(b => free.splice(free.indexOf(b), 1)); res.set(a.uid, list); const sa = stats(a);
+    if (!sa.kw.has('trample')) incoming -= sa.p * (sa.kw.has('double strike') ? 2 : 1); else incoming -= Math.min(sa.p, list.reduce((t, b) => t + stats(b).t, 0)); };
   for (const a of sorted){
     const sa = stats(a);
     const can = free.filter(b => canBlock(b, a));
     if (!can.length) continue;
-    if (sa.kw.has('menace')){ if (can.length >= 2 && lethal()){ const two = can.slice(0, 2); two.forEach(b => free.splice(free.indexOf(b), 1)); res.set(a.uid, two); incoming -= sa.p; } continue; }
-    // good block: survive and kill, or trade down
-    const good = can.find(b => { const sb = stats(b); return sb.p >= sa.t - a.dmg && (sb.t > sa.p || sb.kw.has('indestructible')) && !sa.kw.has('deathtouch'); })
-      || can.find(b => { const sb = stats(b); return (sb.p >= sa.t - a.dmg || sb.kw.has('deathtouch')) && threat(b) < threat(a) - 2; })
-      || can.find(b => stats(b).t > sa.p && !sa.kw.has('deathtouch'));
-    let pick = good;
-    if (!pick && (lethal() || (a.isCmd && cmdLethal))) pick = can.sort((x, y) => threat(x) - threat(y))[0];   // chump to live
-    if (pick){ free.splice(free.indexOf(pick), 1); res.set(a.uid, [pick]); if (!sa.kw.has('trample')) incoming -= sa.p; }
+    const need = sa.kw.has('menace') ? 2 : 1;
+    if (can.length < need) continue;
+    if (need === 1){
+      const opts = can.map(b => ({ b, f: fight(a, b) }));
+      // 1) free kill: my blocker lives, theirs dies
+      let pick = opts.filter(o => o.f.aDies && !o.f.bDies).sort((x, y) => val(x.b) - val(y.b))[0]?.b;
+      // 2) safe wall: nobody dies but the damage is stopped
+      if (!pick) pick = opts.filter(o => !o.f.bDies && !sa.kw.has('trample')).sort((x, y) => val(x.b) - val(y.b))[0]?.b;
+      // 3) good trade: both die and theirs is worth more (or I'm in danger)
+      if (!pick) pick = opts.filter(o => o.f.aDies && o.f.bDies && (val(o.b) <= val(a) || danger())).sort((x, y) => val(x.b) - val(y.b))[0]?.b;
+      if (pick){ take(a, [pick]); continue; }
+      // 4) two blockers kill it and at most one of mine dies
+      if (can.length >= 2 && sa.p > 0){
+        const two = can.slice().sort((x, y) => stats(y).p - stats(x).p).slice(0, 2);
+        const tot = two.reduce((t, b) => t + stats(b).p, 0), deadly = two.some(b => stats(b).kw.has('deathtouch'));
+        if ((tot >= sa.t - (a.dmg || 0) || deadly) && !sa.kw.has('indestructible') && val(a) >= Math.min(...two.map(val))){ take(a, two); continue; }
+      }
+      // 5) chump with the least valuable creature when the hit is too dangerous to take
+      if (danger() || cmdLethal(a)){ const ch = can.slice().sort((x, y) => val(x) - val(y))[0]; if (val(ch) < val(a) + 4 || incoming >= q.life || cmdLethal(a)) take(a, [ch]); }
+    } else {
+      // menace: need two — do it when that kills it cheaply or when I'm in danger
+      const two = can.slice().sort((x, y) => stats(y).p - stats(x).p).slice(0, 2), tot = two.reduce((t, b) => t + stats(b).p, 0);
+      if (tot >= sa.t - (a.dmg || 0) || danger() || cmdLethal(a)) take(a, two);
+    }
   }
   return res;
 }
