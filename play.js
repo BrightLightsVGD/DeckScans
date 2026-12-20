@@ -3534,6 +3534,7 @@ const setup = { mine: null, bots: [{ kind:'precon', idx:null }], askMode:'all', 
 function drawPlay(){
   const root = $('playRoot');
   if (G && G.live){ drawGame(); return; }
+  document.body.classList.remove('rotPlay', 'tableOn');   // setup screen: always upright, tabs visible
   const saved = load();
   const S = DS.S();
   root.innerHTML = `<div class="setup">
@@ -3918,9 +3919,15 @@ function endGameNow(){
     drawPlay(); DS.toast('Game ended');
   };
 }
+// clear a finished/abandoned game and put the normal screen (tabs, upright view) back
+function leaveGame(){
+  G = null; localStorage.removeItem('ds_game');
+  UI.wait = null; UI.mode = null; UI.prompt = null; UI.spot = null; UI.atk = []; UI.blk = [];
+  document.body.classList.remove('rotPlay', 'tableOn'); document.querySelectorAll('svg.arrows,#bigCard,#dropHint,.pc.dragging').forEach(x => x.remove());
+}
 function drawActions(){
   const bar = $('plAct'); if (!bar) return;
-  if (G.over){ bar.innerHTML = `<button class="pri" id="plNew">${G.winner === 0 ? '🏆 You win! ' : ''}New game</button><button id="plLogB">Log</button>`; $('plNew').onclick = () => { G = null; localStorage.removeItem('ds_game'); drawPlay(); }; $('plLogB').onclick = logSheet; return; }
+  if (G.over){ bar.innerHTML = `<button class="pri" id="plNew">${G.winner === 0 ? '🏆 You win! ' : ''}New game</button><button id="plLogB">Log</button><button id="plLeave">Leave</button>`; $('plNew').onclick = () => { leaveGame(); drawPlay(); }; $('plLeave').onclick = () => { leaveGame(); DS.go('coll'); }; $('plLogB').onclick = logSheet; return; }
   const w = UI.wait;
   if (!w){ bar.innerHTML = `<button class="pri" disabled>${G.autopilot ? 'Watching…' : 'Bots are playing…'}</button><button id="plSpeed">Speed: ${speedName()}</button><button class="ghost" id="plEnd">⏹ End</button>`; $('plSpeed').onclick = cycleSpeed; $('plEnd').onclick = endGameNow; return; }
   if (w.type === 'main') bar.innerHTML = `<button class="pri" id="plNext">${G.phase === 'main1' ? 'Go to combat' : 'End turn'}</button>`;
