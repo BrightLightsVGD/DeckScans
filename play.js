@@ -3491,6 +3491,11 @@ body.rotPlay .tbl{padding:4px 8px}
 .mebox{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:4px 6px;font-size:11px;color:var(--dim)}
 .mebox.act{border-color:var(--accent)} .mebox .lf{font:700 22px Cinzel,serif;color:var(--ink);margin-right:4px}
 .tb-side .actbar{position:static;flex-direction:column;padding:0;background:none;gap:4px}
+.pc.canAtk,.perm.canAtk{outline:2px dashed var(--accent);outline-offset:1px;animation:atkPulse 1.2s ease-in-out infinite}
+@keyframes atkPulse{50%{outline-color:transparent}}
+.pc.dragging{position:fixed;z-index:99;pointer-events:none;transform:scale(1.15) rotate(-3deg);box-shadow:0 10px 30px rgba(0,0,0,.6);transition:none}
+#dropHint{position:fixed;left:0;right:0;top:0;height:55%;z-index:98;display:flex;align-items:center;justify-content:center;border:3px dashed var(--accent);background:rgba(90,255,120,.06);font:700 18px inherit;color:var(--accent);pointer-events:none;border-radius:14px}
+#dropHint.hot{background:rgba(90,255,120,.18)}
 .tb-side .actbar button{min-height:32px;padding:4px 6px;font-size:13px}
 .tb-hand{display:flex;gap:4px;overflow-x:auto;padding:2px}
 .tb-hand .pc{flex:none;width:52px}.tb-hand .pc img,.tb-hand .pc .nm{width:52px}
@@ -3761,7 +3766,7 @@ function drawGame(){
     <div class="zone" data-p="${me.i}"><div class="lifebar"><span class="lf">${me.life}</span><span class="grow small dim">${esc(G.viewAs != null ? `${me.name} — you're playing their turn` : G.autopilot ? 'You (bot)' : 'You')} · library ${me.lib.length} · graveyard ${me.gy.length}${me.poison ? ' · ☠ ' + me.poison : ''}${G.monarch === 0 ? ' · 👑' : ''}${Object.entries(me.cmdDmg).map(([k, v]) => ` · ⚔${v} from ${esc(G.players[k.split(':')[0]].name)}`).join('')}</span>${me.ex.some(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null) ? `<button class="sm ghost" id="plAdv">From exile (${me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null).length})</button>` : ''}${G.plane ? `<button class="sm ghost" id="plPlane">🌐 ${esc(nm(G.plane.name))}</button>` : ''}${(G.schemes || []).length || G.archenemy != null ? `<button class="sm ghost" id="plSch">😈 ${(G.schemes || []).length}</button>` : ''}<button class="sm ghost" id="plGy">Graveyard</button><button class="sm" id="plTools">Tools</button></div></div>
     ${me.companion ? `<div class="zone"><h4>Companion</h4><div class="row" style="align-items:center;gap:10px"><span class="pc" data-compview="1">${cardImg(me.companion.name)}</span><button class="pri grow" id="plComp" ${myMain() && canFetchCompanion(me) ? '' : 'disabled'}>Pay {3}: put ${esc(nm(me.companion.name))} into your hand</button></div></div>` : ''}
     ${me.cz.length ? `<div class="zone"><h4>Command zone</h4><div class="cards">${me.cz.map(c => `<button class="pc ${canCast(me, c, true) && myMain() ? 'cast' : ''}" data-cz="${esc(c.uid)}">${cardImg(c.name)}<span class="badge">+${cmdTax(me, c.name)}</span></button>`).join('')}</div></div>` : ''}
-    <div class="zone"><h4>Creatures</h4><div class="cards" id="plCre">${cre.map(m => permHtml(m, atkSet?.has(m.uid) ? 'atk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : '')).join('') || '<span class="small dim">None</span>'}</div></div>
+    <div class="zone"><h4>Creatures</h4><div class="cards" id="plCre">${cre.map(m => permHtml(m, atkSet?.has(m.uid) ? 'atk' : atkSet && canAttack(m) ? 'canAtk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : '')).join('') || '<span class="small dim">None</span>'}</div></div>
     ${other.length ? `<div class="zone"><h4>Other permanents</h4><div class="cards">${other.map(m => permHtml(m)).join('')}</div></div>` : ''}
     <div class="zone"><h4>Lands · ${lands.filter(m => !m.tapped).length} untapped of ${lands.length} · mana available ${poolSize(me)}</h4><div class="lands">${Object.entries(landGroups).map(([n, g]) => `<button class="land ${g.t === g.n ? 't' : ''}" data-land="${esc(n)}">${esc(def(n).name)} ${g.n - g.t}/${g.n}</button>`).join('') || '<span class="small dim">None</span>'}</div></div>
     <div class="zone"><h4>Your hand (${me.hand.length})</h4><div class="hand" id="plHand">${me.hand.map(c => `<button class="pc ${myMain() && (def(c.name).land ? me.landsPlayed < landsAllowed(me) : canCast(me, c, false)) ? 'cast' : ''}" data-h="${esc(c.uid)}">${cardImg(c.name)}</button>`).join('')}</div></div>
@@ -3781,7 +3786,7 @@ function drawGame(){
   if ($('plAdv')) $('plAdv').onclick = () => { const list = me.ex.filter(c => c.onAdventure || c.plotted != null || c.warped || c.foretold != null); DS.sheet(`<h2>On an adventure</h2><div class="cards">${list.map((c, i) => `<button class="pc" data-i="${i}">${cardImg(c.name)}</button>`).join('')}</div><p class="small dim">Tap a card to cast it from exile.</p>`); $('sheetBody').onclick = async e => { const b = e.target.closest('[data-i]'); if (!b) return; const c = list[+b.dataset.i]; if (c.plotted != null){ if (!myMain() || c.plotted >= G.turn) return DS.toast('Plotted cards are cast free on a later turn, in your main phase'); DS.closeSheet(); delete c.plotted; await cast(me, c, false, 'plot'); return draw_(); }
       if (c.foretold != null){ if (c.foretold >= G.turn) return DS.toast('Foretold cards can be cast on a later turn'); if (!(myMain() || (UI.wait?.type === 'instant' && flashOK(me, c)))) return DS.toast('Not right now'); DS.closeSheet(); if (!(await castForetold(me, c))) DS.toast('Not enough mana'); return draw_(); } if (!myMain() || !canCast(me, c, false)) return DS.toast(myMain() ? 'Not enough mana' : 'Cast it on your turn'); DS.closeSheet(); delete c.warped; await cast(me, c, false); draw_(); }; };
   root.querySelectorAll('[data-u]').forEach(b => b.onclick = () => onPerm(findPerm(b.dataset.u)));
-  root.querySelectorAll('[data-h]').forEach(b => b.onclick = () => onHand(me.hand.find(c => c.uid === b.dataset.h)));
+  root.querySelectorAll('[data-h]').forEach(b => { b.onclick = () => { if (b._dragged){ b._dragged = false; return; } onHand(me.hand.find(c => c.uid === b.dataset.h)); }; dragToPlay(b, me); });
   root.querySelectorAll('[data-cz]').forEach(b => b.onclick = () => onCz(me.cz.find(c => c.uid === b.dataset.cz)));
   if ($('plComp')) $('plComp').onclick = () => fetchCompanion(me);
   root.querySelectorAll('[data-land]').forEach(b => b.onclick = () => landSheet(b.dataset.land));
@@ -3857,7 +3862,7 @@ function drawTable(){
     const nonLand = me.bf.filter(m => !def(m.name).land);
     const cre = nonLand.filter(isCreature), oth = nonLand.filter(m => !isCreature(m)), lands = me.bf.filter(m => def(m.name).land);
     const groups = {}; for (const m of lands) (groups[m.name] ||= []).push(m);
-    const c = m => atkSet?.has(m.uid) ? 'atk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : (UI.blk || []).some(b => b.b === m.uid) ? 'blk' : isTgt(m.uid) ? 'tgt' : '';
+    const c = m => atkSet?.has(m.uid) ? 'atk' : atkSet && m.ctrl === me.i && canAttack(m) ? 'canAtk' : blkMode && [...blkMode.blocks.values()].some(l => l.includes(m.uid)) ? 'blk' : (UI.blk || []).some(b => b.b === m.uid) ? 'blk' : isTgt(m.uid) ? 'tgt' : '';
     return `${me.cz.map(cz => `<button class="pc ${canCast(me, cz, true) && myMain() ? 'cast' : ''}" data-cz="${esc(cz.uid)}">${cardImg(cz.name)}<span class="badge">+${cmdTax(me, cz.name)}</span></button>`).join('')}
       ${cre.map(m => permHtml(m, c(m))).join('')}${oth.length ? '<span class="sep"></span>' + oth.map(m => permHtml(m, c(m))).join('') : ''}
       ${lands.length ? '<span class="sep"></span>' + Object.entries(groups).map(([n, g]) => { const un = g.filter(m => !m.tapped).length; return `<button class="pc ${un ? '' : 'tap'} ${g.some(m => isTgt(m.uid)) ? 'tgt' : ''}" data-land="${esc(n)}">${cardImg(n)}<span class="grp">${un}/${g.length}</span></button>`; }).join('') : ''}`;
@@ -3883,7 +3888,7 @@ function drawTable(){
   if ($('plGy')) $('plGy').onclick = () => gySheet();
   if ($('plComp')) $('plComp').onclick = () => fetchCompanion(me);
   root.querySelectorAll('[data-u]').forEach(b => b.onclick = () => onPerm(findPerm(b.dataset.u)));
-  root.querySelectorAll('[data-h]').forEach(b => b.onclick = () => onHand(me.hand.find(c => c.uid === b.dataset.h)));
+  root.querySelectorAll('[data-h]').forEach(b => { b.onclick = () => { if (b._dragged){ b._dragged = false; return; } onHand(me.hand.find(c => c.uid === b.dataset.h)); }; dragToPlay(b, me); });
   root.querySelectorAll('[data-cz]').forEach(b => b.onclick = () => onCz(me.cz.find(c => c.uid === b.dataset.cz)));
   root.querySelectorAll('[data-land]').forEach(b => b.onclick = () => landSheet(b.dataset.land));
   requestAnimationFrame(drawArrows);
@@ -4077,7 +4082,7 @@ async function askAttacks(p){
   const first = archenemy(p);
   const mode = { type:'attack', chosen: new Set(), to: (first || opps(p)[0]).i };
   UI.mode = mode;
-  UI.prompt = 'Tap creatures to attack with them. Tap an opponent at the top to choose who you attack.';
+  UI.prompt = opps(p).filter(q => !q.lost).length > 1 ? 'Tap your glowing creatures to attack, tap an opponent at the top to choose who, then tap Attack.' : 'Tap your glowing creatures to attack, then tap Attack (or All).';
   await waitFor('attack');
   return [...mode.chosen].map(u => ({ m: findPerm(u), to: mode.to })).filter(a => a.m && !P(mode.to).lost);
 }
@@ -4315,6 +4320,32 @@ function onPerm(m){
   }
   permSheet(m);
 }
+// drag a card from your hand up onto the table and let go to play it
+function dragToPlay(b, me){
+  let st = null;
+  b.addEventListener('touchstart', e => { const t = e.touches[0]; st = { x:t.clientX, y:t.clientY, on:false }; }, { passive:true });
+  b.addEventListener('touchmove', e => {
+    if (!st) return; const t = e.touches[0], dx = t.clientX - st.x, dy = t.clientY - st.y;
+    if (!st.on){ if (dy < -18 && Math.abs(dy) > Math.abs(dx)){ st.on = true; b._dragged = true; const r = b.getBoundingClientRect(); st.ox = st.x - r.left; st.oy = st.y - r.top; st.w = r.width;
+        st.ghost = b.cloneNode(true); st.ghost.classList.add('dragging'); st.ghost.style.width = r.width + 'px'; document.body.appendChild(st.ghost);
+        st.hint = document.createElement('div'); st.hint.id = 'dropHint'; st.hint.textContent = 'Drop here to play'; document.body.appendChild(st.hint); } else return; }
+    e.preventDefault();
+    st.ghost.style.left = (t.clientX - st.ox) + 'px'; st.ghost.style.top = (t.clientY - st.oy) + 'px';
+    st.hot = t.clientY < innerHeight * .55; st.hint.classList.toggle('hot', st.hot);
+  }, { passive:false });
+  const end = async () => {
+    if (!st) return; const s0 = st; st = null; if (!s0.on) return;
+    s0.ghost.remove(); s0.hint.remove(); setTimeout(() => { b._dragged = false; }, 350);
+    if (!s0.hot) return;
+    const c = me.hand.find(x => x.uid === b.dataset.h); if (!c) return;
+    await onHand(c);
+    const go = $('hPlay') || $('hCast');
+    if (go && !go.disabled && !$('hHalf') && !$('sheetBody').querySelector('[data-co],[data-door]')) go.click();   // simple card: play it straight away
+    else if (go?.disabled){ DS.closeSheet(); DS.toast("You can't play that right now"); }
+    // cards with choices (split, rooms, alternate costs) stay open so you can pick
+  };
+  b.addEventListener('touchend', end); b.addEventListener('touchcancel', () => { if (st?.on){ st.ghost.remove(); st.hint.remove(); } st = null; });
+}
 async function onHand(c){
   if (!c) return;
   const me = you(), d = def(c.name);
@@ -4335,6 +4366,7 @@ async function onHand(c){
     ${d.rules.mutate ? `<button id="hMut" style="width:100%;margin-top:8px" ${myMain() && me.bf.some(m => isCreature(m) && !(def(m.name).sub || []).includes('Human')) ? '' : 'disabled'}>Mutate (${esc(d.rules.mutate)})</button>` : ''}
  ${zoneActs(c, 'Hand').map((a, i) => `<button data-za="${i}" style="width:100%;margin-top:8px;text-align:left">Use from hand: ${esc(a.text.slice(0, 90))}</button>`).join('')}
     ${d.rules.cycling ? `<button id="hCycle" style="width:100%;margin-top:8px" ${(myMain() || UI.wait?.type === 'instant') ? '' : 'disabled'}>Cycle (${esc(d.rules.cycling.cost)})</button>` : ''}`);
+  { const r = ($('hPlay') || $('hCast'))?.closest('.row'); if (r) $('sheetBody').prepend(r); }   // play buttons at the top, no scrolling
   if ($('hHalf')) $('hHalf').onclick = async () => { DS.closeSheet(); const h = otherHalf(c), base = c.name; c.name = h.key; if (def(c.name).land){ await playLand(me, c); } else if (!canCast(me, c, false)){ c.name = base; DS.toast('Not enough mana'); } else { await cast(me, c, false); if (me.hand.includes(c)) c.name = base; } draw_(); };
   $('sheetBody').querySelectorAll('[data-door]').forEach(b => b.onclick = async () => { DS.closeSheet(); const base = c.name.split('§')[0]; c.name = base + '§d' + b.dataset.door; if (!canCast(me, c, false)){ c.name = base; DS.toast('Not enough mana'); return draw_(); } await cast(me, c, false); if (me.hand.includes(c)) c.name = base; draw_(); });
   $('sheetBody').querySelectorAll('[data-co]').forEach(b => b.onclick = async () => { DS.closeSheet(); if (!(await castWithOption(me, c, castOptions(me, c)[+b.dataset.co]))) DS.toast("Can't pay that cost right now"); draw_(); });
