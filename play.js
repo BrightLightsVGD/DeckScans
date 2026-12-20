@@ -3491,6 +3491,8 @@ body.rotPlay .tbl{padding:4px 8px}
 .mebox{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:4px 6px;font-size:11px;color:var(--dim)}
 .mebox.act{border-color:var(--accent)} .mebox .lf{font:700 22px Cinzel,serif;color:var(--ink);margin-right:4px}
 .tb-side .actbar{position:static;flex-direction:column;padding:0;background:none;gap:4px}
+.opp.sel::after,.seat.sel::after{content:"⚔";position:absolute;top:2px;right:4px;font-size:18px;color:var(--bad,#f55);text-shadow:0 0 6px #000}
+.opp,.seat{position:relative}
 .pc.canAtk,.perm.canAtk{outline:2px dashed var(--accent);outline-offset:1px;animation:atkPulse 1.2s ease-in-out infinite}
 @keyframes atkPulse{50%{outline-color:transparent}}
 .pc.dragging{position:fixed;z-index:99;pointer-events:none;transform:scale(1.15) rotate(-3deg);box-shadow:0 10px 30px rgba(0,0,0,.6);transition:none}
@@ -3772,7 +3774,7 @@ function drawGame(){
     <div class="zone"><h4>Your hand (${me.hand.length})</h4><div class="hand" id="plHand">${me.hand.map(c => `<button class="pc ${myMain() && (def(c.name).land ? me.landsPlayed < landsAllowed(me) : canCast(me, c, false)) ? 'cast' : ''}" data-h="${esc(c.uid)}">${cardImg(c.name)}</button>`).join('')}</div></div>
     <div class="actbar" id="plAct"></div>`;
   drawActions();
-  root.querySelector('.pl-top').onclick = e => { const b = e.target.closest('.opp'); if (!b) return; const i = +b.dataset.p; if (UI.mode?.type === 'attack'){ UI.mode.to = i; drawGame(); } else if (UI.mode?.type === 'target'){ UI.mode.done({ player: P(i) }); } else oppSheet(P(i)); };
+  root.querySelector('.pl-top').onclick = e => { const b = e.target.closest('.opp'); if (!b) return; const i = +b.dataset.p; if (UI.mode?.type === 'attack') attackPlayer(i); else if (UI.mode?.type === 'target'){ UI.mode.done({ player: P(i) }); } else oppSheet(P(i)); };
   $('plLog').onclick = logSheet;
   $('plTools').onclick = () => toolsSheet();
   if ($('rhRot')) $('rhRot').onclick = () => { const S = DS.S(); S.tableRotate = true; S.tableView = true; DS.save?.(); drawGame(); };
@@ -3880,7 +3882,7 @@ function drawTable(){
     <div class="tb-hand" id="plHand">${me.hand.map(c => `<button class="pc ${myMain() && (def(c.name).land ? me.landsPlayed < landsAllowed(me) : canCast(me, c, false)) ? 'cast' : ''}" data-h="${esc(c.uid)}">${cardImg(c.name)}</button>`).join('') || '<span class="small dim">No cards in hand</span>'}</div>
   </div>${spotHtml()}`;
   drawActions();
-  root.querySelectorAll('.seat').forEach(b => b.onclick = e => { if (e.target.closest('[data-u]')) return; const i = +b.dataset.p; if (UI.mode?.type === 'attack'){ UI.mode.to = i; drawGame(); } else if (UI.mode?.type === 'target'){ UI.mode.done({ player: P(i) }); } else oppSheet?.(P(i)); });
+  root.querySelectorAll('.seat').forEach(b => b.onclick = e => { if (e.target.closest('[data-u]')) return; const i = +b.dataset.p; if (UI.mode?.type === 'attack') attackPlayer(i); else if (UI.mode?.type === 'target'){ UI.mode.done({ player: P(i) }); } else oppSheet?.(P(i)); });
   const mb = root.querySelector('.mebox'); if (mb) mb.onclick = e => { if (e.target.closest('#plGy')) return; if (UI.mode?.type === 'target') UI.mode.done({ player: me }); };
   $('plLog').onclick = logSheet; $('plTools').onclick = () => toolsSheet();
   $('tbSpeed').onclick = cycleSpeed;
@@ -4077,12 +4079,19 @@ async function humanInstantWindow(q, active){
   UI.prompt = `End of ${active.name}'s turn — cast instants or use abilities, then Pass.`;
   await waitFor('instant');
 }
+// tapping a player while attacking: pick them, and if creatures are chosen, attack them now
+function attackPlayer(i){
+  const m = UI.mode; if (!m || m.type !== 'attack' || P(i).lost || i === you().i) return;
+  const same = m.to === i; m.to = i;
+  if (!m.chosen.size){ drawGame(); DS.toast(`Now tap your glowing creatures, then tap ${P(i).name} to attack`); return; }
+  if (same || opps(you()).filter(q => !q.lost).length === 1) UI.wait?.done?.(); else { drawGame(); DS.toast(`Tap ${P(i).name} again to attack`); }
+}
 async function askAttacks(p){
   if (!p.bf.some(canAttack)) return [];
   const first = archenemy(p);
   const mode = { type:'attack', chosen: new Set(), to: (first || opps(p)[0]).i };
   UI.mode = mode;
-  UI.prompt = opps(p).filter(q => !q.lost).length > 1 ? 'Tap your glowing creatures to attack, tap an opponent at the top to choose who, then tap Attack.' : 'Tap your glowing creatures to attack, then tap Attack (or All).';
+  UI.prompt = 'Tap your glowing creatures, then tap the player you want to attack (⚔).';
   await waitFor('attack');
   return [...mode.chosen].map(u => ({ m: findPerm(u), to: mode.to })).filter(a => a.m && !P(mode.to).lost);
 }
